@@ -24,9 +24,12 @@ export async function PATCH(
   let difficulty: number | null = null;
   if (raw !== null && raw !== undefined) {
     const parsed = Number(raw);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 10) {
+    if (
+      !Number.isInteger(parsed) ||
+      !((parsed >= 1 && parsed <= 10) || parsed === 100)
+    ) {
       return NextResponse.json(
-        { error: "La difficulté doit être un entier entre 1 et 10 (ou null)." },
+        { error: "La difficulté doit être entre 1 et 10, 100 (IMPOSSIBLE) ou null." },
         { status: 400 },
       );
     }

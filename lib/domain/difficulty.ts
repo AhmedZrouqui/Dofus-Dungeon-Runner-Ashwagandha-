@@ -3,7 +3,18 @@ export interface DifficultyInfo {
   label: string;
   color: string;
   textColor: string;
+  isImpossible?: boolean;
 }
+
+export const IMPOSSIBLE_DIFFICULTY = 100;
+
+export const IMPOSSIBLE_DIFFICULTY_INFO: DifficultyInfo = {
+  stars: IMPOSSIBLE_DIFFICULTY,
+  label: "IMPOSSIBLE",
+  color: "#F43F5E",
+  textColor: "#FFF1F2",
+  isImpossible: true,
+};
 
 export const DIFFICULTY_LEVELS: DifficultyInfo[] = [
   { stars: 1, label: "Khbyez", color: "#94A3B8", textColor: "#E2E8F0" },
@@ -26,6 +37,7 @@ export function getDifficultyInfo(
   difficulty: number | null | undefined,
 ): DifficultyInfo | null {
   if (difficulty === null || difficulty === undefined) return null;
+  if (difficulty === IMPOSSIBLE_DIFFICULTY) return IMPOSSIBLE_DIFFICULTY_INFO;
   return BY_STARS.get(difficulty) ?? null;
 }
 
@@ -36,6 +48,7 @@ export type DifficultyFilterKey =
   | "3-5"
   | "6-8"
   | "9-10"
+  | "impossible"
   | `exact:${number}`;
 
 export const DIFFICULTY_GROUPS: Array<{
@@ -49,6 +62,7 @@ export const DIFFICULTY_GROUPS: Array<{
   { key: "3-5", labelFr: "3–5★", labelEn: "3–5★" },
   { key: "6-8", labelFr: "6–8★", labelEn: "6–8★" },
   { key: "9-10", labelFr: "9–10★", labelEn: "9–10★" },
+  { key: "impossible", labelFr: "💀 IMPOSSIBLE", labelEn: "💀 IMPOSSIBLE" },
 ];
 
 export function matchesDifficultyFilter(
@@ -58,6 +72,7 @@ export function matchesDifficultyFilter(
   if (!filter || filter === "all") return true;
   if (filter === "unset") return difficulty === null || difficulty === undefined;
   if (difficulty === null || difficulty === undefined) return false;
+  if (filter === "impossible") return difficulty === IMPOSSIBLE_DIFFICULTY;
   if (filter.startsWith("exact:")) {
     const target = Number.parseInt(filter.slice(6), 10);
     return difficulty === target;

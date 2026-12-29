@@ -3,9 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowLeft, Crown, Flame, ImageIcon, Star } from "lucide-react";
+import { ArrowLeft, Crown, Flame, ImageIcon, Skull, Star } from "lucide-react";
 import type { HydratedRun } from "@/lib/data/queries";
-import { DIFFICULTY_LEVELS, getDifficultyInfo } from "@/lib/domain/difficulty";
+import {
+  DIFFICULTY_LEVELS,
+  IMPOSSIBLE_DIFFICULTY,
+  getDifficultyInfo,
+} from "@/lib/domain/difficulty";
 import { formatDuration } from "@/lib/domain/time-parser";
 import type { Dungeon, Locale, Profile, WeeklyChallenge } from "@/lib/domain/types";
 import { getDictionary, pickLocalized } from "@/lib/i18n/dictionaries";
@@ -159,10 +163,12 @@ export function DungeonDetailClient({
               </h2>
               <p className="text-xs font-semibold text-[#b6abc9]">
                 {previewDiff
-                  ? `${previewDiff.stars}/10 — ${previewDiff.label}`
+                  ? previewDiff.isImpossible
+                    ? `💀 ${previewDiff.label} — Boss Final`
+                    : `${previewDiff.stars}/10 — ${previewDiff.label}`
                   : locale === "fr"
-                    ? "Non définie — clique sur une étoile pour noter ce donjon."
-                    : "Unset — click a star to rate this dungeon."}
+                    ? "Non définie — clique sur une étoile (ou 💀) pour noter ce donjon."
+                    : "Unset — click a star (or 💀) to rate this dungeon."}
               </p>
             </div>
 
@@ -172,7 +178,11 @@ export function DungeonDetailClient({
                 onMouseLeave={() => setHoveredStar(null)}
               >
                 {DIFFICULTY_LEVELS.map((lvl) => {
-                  const active = (hoveredStar ?? difficulty ?? 0) >= lvl.stars;
+                  const selectedVal = hoveredStar ?? difficulty ?? 0;
+                  const active =
+                    selectedVal === IMPOSSIBLE_DIFFICULTY
+                      ? true
+                      : selectedVal >= lvl.stars;
                   const activeColor = previewDiff?.color ?? lvl.color;
                   return (
                     <button
@@ -194,6 +204,21 @@ export function DungeonDetailClient({
                     </button>
                   );
                 })}
+                <span className="mx-1 h-5 w-px bg-[#3a3357]" aria-hidden="true" />
+                <button
+                  type="button"
+                  disabled={savingDiff}
+                  title="IMPOSSIBLE — Boss Final"
+                  onMouseEnter={() => setHoveredStar(IMPOSSIBLE_DIFFICULTY)}
+                  onClick={() => setDifficulty(IMPOSSIBLE_DIFFICULTY)}
+                  className={`rounded-lg p-0.5 transition hover:scale-125 cursor-pointer ${
+                    (hoveredStar ?? difficulty) === IMPOSSIBLE_DIFFICULTY
+                      ? "bg-[#881337] text-[#fda4af] shadow-[0_0_12px_rgba(244,63,94,0.85)]"
+                      : "text-[#8e83ab] hover:text-[#fb7185]"
+                  }`}
+                >
+                  <Skull className="h-5 w-5" />
+                </button>
               </div>
 
               {difficulty !== null && (

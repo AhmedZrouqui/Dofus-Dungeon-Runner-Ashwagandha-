@@ -1,4 +1,6 @@
 import { getDofusClassName } from "@/lib/data/classes";
+import { getDifficultyInfo } from "@/lib/domain/difficulty";
+import { getEffectiveScore } from "@/lib/domain/ranking";
 import { getScoreTier, type RunScoreBreakdown } from "@/lib/domain/score";
 import { formatDuration } from "@/lib/domain/time-parser";
 import type {
@@ -269,11 +271,18 @@ function buildChallengeAnnouncementContent(input: {
   const globalBoardUrl = `${appUrl}/leaderboard`;
 
   const descriptionLines = [
-    `Affrontez **${dungeon.boss_name_fr}** dans **${dungeon.name_fr}** (*${dungeon.area_fr}*) !`,
+    `🎉 **Nouvelle semaine, nouveau boss !** Préparez vos stuffs et venez défier **${dungeon.boss_name_fr}** dans **${dungeon.name_fr}** (*${dungeon.area_fr}*) !`,
   ];
   if (challenge.twist_fr?.trim()) {
     descriptionLines.push(`> ✨ **Twist :** ${challenge.twist_fr.trim()}`);
   }
+
+  const diffInfo = getDifficultyInfo(dungeon.difficulty);
+  const diffLine = diffInfo
+    ? diffInfo.isImpossible
+      ? `\n💀 **IMPOSSIBLE**`
+      : `\n⭐ ${diffInfo.stars}/10 — *${diffInfo.label}*`
+    : "";
 
   const enrolledText =
     participants.length > 0
@@ -286,7 +295,7 @@ function buildChallengeAnnouncementContent(input: {
   const fields = [
     {
       name: "🏰 Donjon",
-      value: `**${dungeon.name_fr}**\nNiv. ${dungeon.level} • ${dungeon.area_fr}`,
+      value: `**${dungeon.name_fr}**\nNiv. ${dungeon.level} • ${dungeon.area_fr}${diffLine}`,
       inline: true,
     },
     {
@@ -571,34 +580,36 @@ export async function sendDethronedWebhook(input: {
   });
 }
 
-export async function sendWeekClosedWebhook(input: {
+export async function sendWeekEndedAnnouncementWebhook(input: {
   challenge: WeeklyChallenge;
   dungeon: Dungeon;
-  results: WeeklyResultDraft[];
-  profilesById: Record<string, Profile>;
+  winnerName: string | null;
+  winnerClassFr: string | null;
+  winnerScore: number | null;
+  totalPlayers: number;
+  totalRuns: number;
 }): Promise<void> {
   const appUrl = getAppUrl();
   const eventBoardUrl = `${appUrl}/?week=${input.challenge.id}`;
   const globalBoardUrl = `${appUrl}/leaderboard`;
-  const medals = ["🥇", "🥈", "🥉"];
 
-  const lines = input.results.slice(0, 5).map((r) => {
-    const profile = input.profilesById[r.profile_id];
-    const name = profile?.dofus_name || profile?.discord_nickname || "Aventurier";
-    const prefix = medals[r.rank - 1] ?? `#${r.rank}`;
-    const crownTag = r.broke_crown ? " 👑 (+3 bonus)" : "";
-    return `${prefix} **${name}** — **${r.points} pts**${crownTag}`;
-  });
+  const description = input.winnerName
+    ? [
+        `Le rideau tombe sur **${input.dungeon.name_fr}** (**${input.challenge.title_fr}**) !`,
+        "",
+        `👑 **Champion de la semaine : ${input.winnerName}**${input.winnerClassFr ? ` *(${input.winnerClassFr})*` : ""}${input.winnerScore !== null ? ` — **${input.winnerScore} pts**` : ""}`,
+        `⚔️ **${input.totalPlayers}** aventurier(s) • **${input.totalRuns}** tentative(s) envoyée(s) !`,
+        "",
+        "GG à toute la guilde ! Le classement final complet vient d'être publié dans le salon classement 🏆",
+      ].join("\n")
+    : `Le rideau tombe sur **${input.dungeon.name_fr}**… et personne n'a osé affronter **${input.dungeon.boss_name_fr}** cette semaine ! 😅`;
 
   await sendDiscordMessage({
     webhookUrl: process.env.DISCORD_WEBHOOK_URL,
     embeds: [
       {
-        title: `🏆 Podium final — Semaine ${input.challenge.week_number}`,
-        description:
-          lines.length > 0
-            ? lines.join("\n")
-            : "Aucune run enregistrée cette semaine.",
+        title: `🏁 Clap de fin — Semaine ${input.challenge.week_number} terminée !`,
+        description,
         color: 0xff5c5c,
         thumbnail: input.dungeon.boss_image_url
           ? { url: input.dungeon.boss_image_url }
@@ -606,13 +617,96 @@ export async function sendWeekClosedWebhook(input: {
         footer: {
           text: `${input.dungeon.name_fr} • Saison ${input.challenge.season}`,
         },
+        timestamp: new Date().toISOString(),
       },
     ],
     buttons: [
-      { label: "Classement du défi", url: eventBoardUrl, emoji: "📊" },
+      { label: "Voir le classement final", url: eventBoardUrl, emoji: "📊" },
       { label: "Classement général", url: globalBoardUrl, emoji: "🏆" },
     ],
-    fallbackLinksText: `📊 **[Classement du défi](${eventBoardUrl})**  •  🏆 **[Classement général](${globalBoardUrl})**`,
+    fallbackLinksText: `📊 **[Voir le classement final](${eventBoardUrl})**  •  🏆 **[Classement général](${globalBoardUrl})**`,
+  });
+}
+
+export async function sendWeekFinalClassementWebhook(input: {
+  challenge: WeeklyChallenge;
+  dungeon: Dungeon;
+  results: WeeklyResultDraft[];
+  runsById: Record<string, Run>;
+  profilesById: Record<string, Profile>;
+  firstFinisherName: string | null;
+  lastFinisherName: string | null;
+}): Promise<void> {
+  const appUrl = getAppUrl();
+  const eventBoardUrl = `${appUrl}/?week=${input.challenge.id}`;
+  const globalBoardUrl = `${appUrl}/leaderboard`;
+  const medals = ["🥇", "🥈", "🥉"];
+
+  const lines = input.results.slice(0, 10).map((r) => {
+    const profile = input.profilesById[r.profile_id];
+    const run = input.runsById[r.best_run_id];
+    const name = profile?.dofus_name || profile?.discord_nickname || "Aventurier";
+    const classNameFr = getDofusClassName(
+      run?.dofus_class ?? profile?.dofus_class,
+      "fr",
+    );
+    const prefix = medals[r.rank - 1] ?? `**#${r.rank}**`;
+    const score = run ? getEffectiveScore(run) : 0;
+    const tier = getScoreTier(score);
+    const runStats = run
+      ? ` — ${tier.emoji} **${score} pts** • \`${formatDuration(run.duration_seconds)}\` • ${run.turns}T`
+      : "";
+    const crownTag = r.broke_crown ? " 👑+3" : "";
+    return `${prefix} **${name}** *(${classNameFr})*${runStats} → **+${r.points} pts saison**${crownTag}`;
+  });
+
+  const fields: Array<{ name: string; value: string; inline: boolean }> = [];
+  if (input.firstFinisherName || input.lastFinisherName) {
+    if (input.firstFinisherName) {
+      fields.push({
+        name: "⚡ Premier arrivé",
+        value: `**${input.firstFinisherName}**`,
+        inline: true,
+      });
+    }
+    if (input.lastFinisherName) {
+      fields.push({
+        name: "🐢 Dernier arrivé",
+        value: `**${input.lastFinisherName}**`,
+        inline: true,
+      });
+    }
+  }
+
+  const targetWebhook =
+    process.env.DISCORD_SCORE_WEBHOOK_URL?.trim() ||
+    process.env.DISCORD_WEBHOOK_URL;
+
+  await sendDiscordMessage({
+    webhookUrl: targetWebhook,
+    embeds: [
+      {
+        title: `🏆 Classement Final — Semaine ${input.challenge.week_number} (${input.dungeon.name_fr})`,
+        description:
+          lines.length > 0
+            ? `${lines.join("\n")}\n\n🎉 *Bravo à tous les participants, direction la prochaine semaine !*`
+            : "Aucune run enregistrée cette semaine… Le boss s'est endormi ! 😴",
+        color: 0xf5b942,
+        thumbnail: input.dungeon.boss_image_url
+          ? { url: input.dungeon.boss_image_url }
+          : undefined,
+        fields,
+        footer: {
+          text: `Saison ${input.challenge.season} • Semaine ${input.challenge.week_number} • L'ordre d'arrivée ne change pas le score`,
+        },
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    buttons: [
+      { label: "Classement de ce défi", url: eventBoardUrl, emoji: "📊" },
+      { label: "Classement général", url: globalBoardUrl, emoji: "🏆" },
+    ],
+    fallbackLinksText: `📊 **[Classement de ce défi](${eventBoardUrl})**  •  🏆 **[Classement général](${globalBoardUrl})**`,
   });
 }
 

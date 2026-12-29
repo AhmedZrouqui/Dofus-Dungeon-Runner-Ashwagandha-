@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { HydratedRun } from "@/lib/data/queries";
+import { getNextMonday2359Utc } from "@/lib/domain/progression";
 import { formatDuration } from "@/lib/domain/time-parser";
 import type {
   CharacterPreset,
@@ -39,10 +40,9 @@ interface AdminClientProps {
 }
 
 function defaultEndsAtInput() {
-  const dt = new Date(Date.now() + 7 * 86400000);
-  dt.setMinutes(0, 0, 0);
+  const dt = getNextMonday2359Utc();
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:00`;
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}T${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}`;
 }
 
 export function AdminClient({
@@ -208,6 +208,53 @@ export function AdminClient({
         colors: ["#f5b942", "#ff5c5c", "#2ed573", "#ffffff"],
       });
       setFeedback({ type: "ok", text: dict.admin.closeSuccess });
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAutoRollover() {
+    const confirmMsg =
+      locale === "fr"
+        ? "Clôturer cette semaine et lancer automatiquement le prochain donjon (+0/+1★) jusqu'à lundi 23:59 UTC ?"
+        : "Close this week and auto-launch the next dungeon (+0/+1★) until Monday 23:59 UTC?";
+    if (!window.confirm(confirmMsg)) return;
+    setBusy(true);
+    setFeedback(null);
+
+    try {
+      const res = await fetch("/api/cron/weekly-rollover?force=1", {
+        method: "POST",
+      });
+      const data = (await res.json()) as {
+        rolledOver?: boolean;
+        reason?: string;
+        error?: string;
+        nextDungeon?: { name_fr: string; difficulty?: number | null };
+      };
+      if (!res.ok || !data.rolledOver) {
+        setFeedback({
+          type: "err",
+          text:
+            data.error ??
+            (data.reason === "no_eligible_dungeon"
+              ? "Aucun donjon noté (1–10★) disponible pour la progression."
+              : "Impossible de lancer la rotation automatique."),
+        });
+        return;
+      }
+
+      void confetti({
+        particleCount: 160,
+        spread: 110,
+        origin: { y: 0.5 },
+        colors: ["#f5b942", "#2ed573", "#38bdf8", "#ffffff"],
+      });
+      setFeedback({
+        type: "ok",
+        text: `🎉 Rotation terminée ! Nouveau défi lancé : ${data.nextDungeon?.name_fr ?? ""}${data.nextDungeon?.difficulty ? ` (${data.nextDungeon.difficulty}/10★)` : ""} jusqu'à lundi 23:59 UTC !`,
+      });
       router.refresh();
     } finally {
       setBusy(false);
@@ -519,8 +566,19 @@ export function AdminClient({
                 <button
                   type="button"
                   disabled={busy}
+                  onClick={handleAutoRollover}
+                  className="game-btn game-btn-gold mt-4 w-full py-3 text-sm"
+                >
+                  ⏭️{" "}
+                  {locale === "fr"
+                    ? "Clôturer & lancer la semaine suivante (Auto +0/+1★)"
+                    : "Close & auto-launch next week (+0/+1★)"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
                   onClick={handleCloseWeek}
-                  className="game-btn game-btn-crimson mt-4 w-full py-3 text-base"
+                  className="game-btn game-btn-crimson mt-2.5 w-full py-2.5 text-sm"
                 >
                   {dict.admin.closeWeekBtn}
                 </button>

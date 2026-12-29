@@ -177,6 +177,7 @@ export function DestinyWheel({
               ★ {lvl.stars}/10 — {lvl.label}
             </option>
           ))}
+          <option value="exact:100">💀 IMPOSSIBLE (Boss Final)</option>
         </select>
       </div>
 
