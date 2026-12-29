@@ -45,7 +45,20 @@ export async function proxy(request: NextRequest) {
 
   if (!user && !isPublicPath) {
     const loginUrl = new URL("/login", request.url);
-    return NextResponse.redirect(loginUrl);
+    const redirectRes = NextResponse.redirect(loginUrl);
+    if (pathname !== "/") {
+      redirectRes.cookies.set(
+        "dofus_auth_next",
+        `${pathname}${request.nextUrl.search}`,
+        {
+          path: "/",
+          maxAge: 600,
+          httpOnly: true,
+          sameSite: "lax",
+        },
+      );
+    }
+    return redirectRes;
   }
 
   return response;

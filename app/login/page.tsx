@@ -22,9 +22,25 @@ async function LoginContent({
   const errorMessage =
     error === "discord_unavailable"
       ? dict.auth.loginErrorUnavailable
-      : error
-        ? dict.auth.loginErrorDefault
-        : null;
+      : error === "missing_service_key"
+        ? locale === "fr"
+          ? "SUPABASE_SERVICE_ROLE_KEY est manquante sur Vercel."
+          : "SUPABASE_SERVICE_ROLE_KEY is missing on Vercel."
+        : error === "profile_sync_failed"
+          ? locale === "fr"
+            ? "Impossible de synchroniser ton profil dans Supabase (vérifie la migration SQL)."
+            : "Failed to sync your profile in Supabase (check SQL migrations)."
+          : error === "auth_failed"
+            ? locale === "fr"
+              ? "Échec de l'échange OAuth Discord. Réessaie de te connecter."
+              : "Discord OAuth exchange failed. Please try signing in again."
+            : error === "callback_error"
+              ? locale === "fr"
+                ? "Erreur serveur pendant la connexion (vérifie les logs Vercel)."
+                : "Server error during login (check Vercel logs)."
+              : error
+                ? dict.auth.loginErrorDefault
+                : null;
 
   const features =
     locale === "fr"
