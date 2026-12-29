@@ -4,10 +4,12 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Crown, Search } from "lucide-react";
 import type { DungeonPassportItem } from "@/lib/data/queries";
+import { DIFFICULTY_GROUPS, matchesDifficultyFilter } from "@/lib/domain/difficulty";
 import { formatDuration } from "@/lib/domain/time-parser";
 import type { Locale } from "@/lib/domain/types";
 import { getDictionary, pickLocalized } from "@/lib/i18n/dictionaries";
 import { BossAvatar } from "@/components/ui/BossAvatar";
+import { DifficultyChip } from "@/components/ui/DifficultyChip";
 
 const BRACKETS = [
   { key: "all", min: 1, max: 999, label: "Tous" },
@@ -35,6 +37,7 @@ export function PassportClient({
   const [search, setSearch] = useState("");
   const [bracket, setBracket] = useState("all");
   const [area, setArea] = useState("all");
+  const [diffFilter, setDiffFilter] = useState("all");
 
   const areas = useMemo(() => {
     const set = new Set<string>();
@@ -50,6 +53,7 @@ export function PassportClient({
 
     return items.filter(({ dungeon }) => {
       if (dungeon.level < b.min || dungeon.level > b.max) return false;
+      if (!matchesDifficultyFilter(dungeon.difficulty, diffFilter)) return false;
       const dArea = pickLocalized(locale, dungeon.area_fr, dungeon.area_en);
       if (area !== "all" && dArea !== area) return false;
       if (!q) return true;
@@ -60,7 +64,7 @@ export function PassportClient({
         dungeon.boss_name_en.toLowerCase().includes(q)
       );
     });
-  }, [items, search, bracket, area, locale]);
+  }, [items, search, bracket, area, diffFilter, locale]);
 
   const pct = totalCount > 0 ? Math.round((clearedCount / totalCount) * 100) : 0;
 
@@ -116,6 +120,18 @@ export function PassportClient({
               </option>
             ))}
           </select>
+
+          <select
+            value={diffFilter}
+            onChange={(e) => setDiffFilter(e.target.value)}
+            className="rounded-xl border-2 border-[#3a3357] bg-[#141120] px-3 py-2 text-sm font-bold text-white outline-none focus:border-[#f5b942]"
+          >
+            {DIFFICULTY_GROUPS.map((g) => (
+              <option key={g.key} value={g.key}>
+                {locale === "fr" ? `Diff. : ${g.labelFr}` : `Diff.: ${g.labelEn}`}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2">
@@ -168,6 +184,11 @@ export function PassportClient({
                     {dict.dungeons.bossLabel} :{" "}
                     {pickLocalized(locale, dungeon.boss_name_fr, dungeon.boss_name_en)}
                   </p>
+                  {dungeon.difficulty && (
+                    <div className="mt-1.5">
+                      <DifficultyChip difficulty={dungeon.difficulty} size="sm" />
+                    </div>
+                  )}
                 </div>
               </div>
 

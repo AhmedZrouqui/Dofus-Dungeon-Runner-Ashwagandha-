@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowLeft, Crown, Flame, ImageIcon } from "lucide-react";
+import { ArrowLeft, Crown, Flame, ImageIcon, Star } from "lucide-react";
 import type { HydratedRun } from "@/lib/data/queries";
+import { DIFFICULTY_LEVELS, getDifficultyInfo } from "@/lib/domain/difficulty";
 import { formatDuration } from "@/lib/domain/time-parser";
 import type { Dungeon, Locale, Profile, WeeklyChallenge } from "@/lib/domain/types";
 import { getDictionary, pickLocalized } from "@/lib/i18n/dictionaries";
 import { BossAvatar } from "@/components/ui/BossAvatar";
 import { ClassChip } from "@/components/ui/ClassChip";
+import { DifficultyChip } from "@/components/ui/DifficultyChip";
 import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
 import { ScreenshotLightbox } from "@/components/ui/ScreenshotLightbox";
 import { SubmitRunModal } from "@/components/ui/SubmitRunModal";
@@ -30,11 +33,44 @@ export function DungeonDetailClient({
   currentProfile,
   locale,
 }: DungeonDetailClientProps) {
+  const router = useRouter();
   const dict = getDictionary(locale);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ url: string; caption: string } | null>(
     null,
   );
+  const [difficulty, setDifficulty] = useState<number | null>(
+    dungeon.difficulty ?? null,
+  );
+  const [hoveredStar, setHoveredStar] = useState<number | null>(null);
+  const [savingDiff, setSavingDiff] = useState(false);
+  const [diffFeedback, setDiffFeedback] = useState<string | null>(null);
+
+  const previewDiff = getDifficultyInfo(hoveredStar ?? difficulty);
+
+  async function saveDifficulty(next: number | null) {
+    setSavingDiff(true);
+    setDiffFeedback(null);
+    try {
+      const res = await fetch(`/api/dungeons/${dungeon.id}/difficulty`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ difficulty: next }),
+      });
+      if (!res.ok) {
+        const err = (await res.json()) as { error?: string };
+        setDiffFeedback(err.error ?? "Erreur");
+        return;
+      }
+      setDifficulty(next);
+      setDiffFeedback(
+        locale === "fr" ? "Difficulté sauvegardée !" : "Difficulty saved!",
+      );
+      router.refresh();
+    } finally {
+      setSavingDiff(false);
+    }
+  }
 
   const crownName =
     crownRun?.profile?.dofus_name ||
@@ -67,6 +103,7 @@ export function DungeonDetailClient({
                 <span className="rounded-full bg-[#2a2442] px-3 py-0.5 text-xs font-bold text-[#d8cff0]">
                   {pickLocalized(locale, dungeon.area_fr, dungeon.area_en)}
                 </span>
+                <DifficultyChip difficulty={difficulty} size="md" />
               </div>
               <h1 className="text-3xl font-bold text-white">
                 {pickLocalized(locale, dungeon.name_fr, dungeon.name_en)}
@@ -111,6 +148,80 @@ export function DungeonDetailClient({
           </div>
         </div>
       </section>
+
+      {currentProfile?.is_admin && (
+        <section className="game-card p-5">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 text-lg font-bold text-white">
+                <Star className="h-5 w-5 fill-[#f5b942] text-[#f5b942]" />
+                {locale === "fr" ? "Difficulté du donjon (Admin)" : "Dungeon Difficulty (Admin)"}
+              </h2>
+              <p className="text-xs font-semibold text-[#b6abc9]">
+                {previewDiff
+                  ? `${previewDiff.stars}/10 — ${previewDiff.label}`
+                  : locale === "fr"
+                    ? "Non définie — clique sur une étoile pour noter ce donjon."
+                    : "Unset — click a star to rate this dungeon."}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="flex items-center gap-1 rounded-2xl border-2 border-[#3a3357] bg-[#141120] px-2.5 py-1.5"
+                onMouseLeave={() => setHoveredStar(null)}
+              >
+                {DIFFICULTY_LEVELS.map((lvl) => {
+                  const active = (hoveredStar ?? difficulty ?? 0) >= lvl.stars;
+                  const activeColor = previewDiff?.color ?? lvl.color;
+                  return (
+                    <button
+                      key={lvl.stars}
+                      type="button"
+                      disabled={savingDiff}
+                      title={`${lvl.stars}/10 — ${lvl.label}`}
+                      onMouseEnter={() => setHoveredStar(lvl.stars)}
+                      onClick={() => setDifficulty(lvl.stars)}
+                      className="transition hover:scale-125 cursor-pointer"
+                    >
+                      <Star
+                        className="h-5 w-5"
+                        style={{
+                          fill: active ? activeColor : "transparent",
+                          color: active ? activeColor : "#5b527a",
+                        }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+
+              {difficulty !== null && (
+                <button
+                  type="button"
+                  disabled={savingDiff}
+                  onClick={() => void saveDifficulty(null)}
+                  className="game-btn game-btn-ghost px-3 py-1.5 text-xs"
+                >
+                  {locale === "fr" ? "Effacer" : "Clear"}
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={savingDiff}
+                onClick={() => void saveDifficulty(difficulty)}
+                className="game-btn game-btn-emerald px-4 py-1.5 text-xs"
+              >
+                {savingDiff ? dict.common.loading : dict.common.save}
+              </button>
+            </div>
+          </div>
+          {diffFeedback && (
+            <p className="mt-2 text-xs font-bold text-[#8cf5b7]">{diffFeedback}</p>
+          )}
+        </section>
+      )}
 
       <section className="game-card p-6">
         <h2 className="mb-4 text-xl font-bold text-white">

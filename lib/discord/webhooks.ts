@@ -13,10 +13,14 @@ import type {
 } from "@/lib/domain/types";
 
 function getAppUrl(): string {
-  return (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(
-    /\/+$/,
-    "",
-  );
+  const raw = (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000")
+    .trim()
+    .replace(/\/+$/, "");
+  if (!raw) return "http://localhost:3000";
+  if (raw.startsWith("http://") || raw.startsWith("https://")) {
+    return raw;
+  }
+  return `https://${raw}`;
 }
 
 function rankingModeLabelFr(mode: RankingMode): string {
@@ -40,6 +44,202 @@ function buildWebhookUrl(
   return u.toString();
 }
 
+interface LinkButtonDef {
+  label: string;
+  url: string;
+  emoji?: string;
+}
+
+function buildButtonRow(buttons: LinkButtonDef[]) {
+  return [
+    {
+      type: 1, // ACTION_ROW
+      components: buttons.slice(0, 5).map((b) => ({
+        type: 2, // BUTTON
+        style: 5, // LINK
+        label: b.label,
+        url: b.url,
+        ...(b.emoji ? { emoji: { name: b.emoji } } : {}),
+      })),
+    },
+  ];
+}
+
+const channelIdCache = new Map<string, string>();
+
+async function resolveChannelIdFromWebhook(
+  webhookUrl: string | undefined,
+): Promise<string | null> {
+  const trimmed = webhookUrl?.trim();
+  if (!trimmed) return null;
+
+  const cached = channelIdCache.get(trimmed);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch(buildWebhookUrl(trimmed), {
+      method: "GET",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { channel_id?: string };
+    if (data.channel_id) {
+      channelIdCache.set(trimmed, data.channel_id);
+      return data.channel_id;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function sendDiscordMessage(input: {
+  webhookUrl: string | undefined;
+  embeds: Record<string, unknown>[];
+  buttons: LinkButtonDef[];
+  fallbackLinksText: string;
+}): Promise<string | null> {
+  const botToken = process.env.DISCORD_BOT_TOKEN?.trim();
+  const trimmedWebhook = input.webhookUrl?.trim();
+  if (!trimmedWebhook) return null;
+
+  // 1. Prefer Discord Bot API so native clickable Link Buttons render cleanly
+  if (botToken) {
+    const channelId = await resolveChannelIdFromWebhook(trimmedWebhook);
+    if (channelId) {
+      try {
+        const res = await fetch(
+          `https://discord.com/api/v10/channels/${channelId}/messages`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bot ${botToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              embeds: input.embeds,
+              components: buildButtonRow(input.buttons),
+            }),
+            signal: AbortSignal.timeout(7000),
+          },
+        );
+
+        if (res.ok) {
+          const msg = (await res.json()) as { id?: string };
+          return msg.id ?? null;
+        }
+        console.warn(
+          `Discord Bot send returned HTTP ${res.status}, falling back to webhook`,
+        );
+      } catch (err) {
+        console.warn("Discord Bot send failed, falling back to webhook:", err);
+      }
+    }
+  }
+
+  // 2. Fallback to Webhook POST (with clean https:// markdown links)
+  try {
+    const fallbackEmbeds = input.embeds.map((e, i) =>
+      i === 0
+        ? {
+            ...e,
+            description: `${String(e.description ?? "")}\n\n${input.fallbackLinksText}`,
+          }
+        : e,
+    );
+    const res = await fetch(
+      buildWebhookUrl(trimmedWebhook, "", { wait: "true" }),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "Ashwagandha Dungeon Runner",
+          embeds: fallbackEmbeds,
+        }),
+        signal: AbortSignal.timeout(7000),
+      },
+    );
+    if (!res.ok) {
+      console.warn(`Discord webhook returned HTTP ${res.status}`);
+      return null;
+    }
+    const data = (await res.json()) as { id?: string };
+    return data.id ?? null;
+  } catch (err) {
+    console.warn("Discord webhook failed (non-blocking):", err);
+    return null;
+  }
+}
+
+async function editDiscordMessage(input: {
+  webhookUrl: string | undefined;
+  messageId: string;
+  embeds: Record<string, unknown>[];
+  buttons: LinkButtonDef[];
+  fallbackLinksText: string;
+}): Promise<boolean> {
+  const botToken = process.env.DISCORD_BOT_TOKEN?.trim();
+  const trimmedWebhook = input.webhookUrl?.trim();
+  if (!trimmedWebhook || !input.messageId) return false;
+
+  // 1. Prefer Bot API edit (preserves native Link Buttons)
+  if (botToken) {
+    const channelId = await resolveChannelIdFromWebhook(trimmedWebhook);
+    if (channelId) {
+      try {
+        const res = await fetch(
+          `https://discord.com/api/v10/channels/${channelId}/messages/${input.messageId}`,
+          {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bot ${botToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              embeds: input.embeds,
+              components: buildButtonRow(input.buttons),
+            }),
+            signal: AbortSignal.timeout(7000),
+          },
+        );
+        if (res.ok) return true;
+        console.warn(`Discord Bot PATCH returned HTTP ${res.status}`);
+      } catch (err) {
+        console.warn("Discord Bot PATCH failed:", err);
+      }
+    }
+  }
+
+  // 2. Fallback to Webhook PATCH (for older webhook-authored messages)
+  try {
+    const fallbackEmbeds = input.embeds.map((e, i) =>
+      i === 0
+        ? {
+            ...e,
+            description: `${String(e.description ?? "")}\n\n${input.fallbackLinksText}`,
+          }
+        : e,
+    );
+    const res = await fetch(
+      buildWebhookUrl(trimmedWebhook, `/messages/${input.messageId}`),
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ embeds: fallbackEmbeds }),
+        signal: AbortSignal.timeout(7000),
+      },
+    );
+    if (!res.ok) {
+      console.warn(`Discord webhook PATCH returned HTTP ${res.status}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn("Discord webhook PATCH failed (non-blocking):", err);
+    return false;
+  }
+}
+
 const BADGE_LABEL_FR: Record<BadgeKey, string> = {
   first_blood: "⚡ Premier Sang",
   crown_stealer: "👑 Voleur de Couronne",
@@ -55,7 +255,7 @@ export interface AnnouncementParticipant {
   classNameFr: string;
 }
 
-function buildChallengeAnnouncementEmbed(input: {
+function buildChallengeAnnouncementContent(input: {
   challenge: WeeklyChallenge;
   dungeon: Dungeon;
   participants: AnnouncementParticipant[];
@@ -74,11 +274,6 @@ function buildChallengeAnnouncementEmbed(input: {
   if (challenge.twist_fr?.trim()) {
     descriptionLines.push(`> ✨ **Twist :** ${challenge.twist_fr.trim()}`);
   }
-  descriptionLines.push(
-    "",
-    `👉 **[⚔️ S'inscrire au défi](${joinUrl})**`,
-    `📊 [Classement du défi](${eventBoardUrl})  •  🏆 [Classement général](${globalBoardUrl})`,
-  );
 
   const enrolledText =
     participants.length > 0
@@ -115,77 +310,25 @@ function buildChallengeAnnouncementEmbed(input: {
     ? `Dernier inscrit : ${latestJoiner.name} (${latestJoiner.classNameFr}) • S${challenge.season} Sem. ${challenge.week_number}`
     : `Saison ${challenge.season} • Semaine ${challenge.week_number} • /join ou /submit sur Discord`;
 
-  return {
+  const embed = {
     title: `🔥 Nouveau défi — ${challenge.title_fr}`,
     description: descriptionLines.join("\n"),
     color: 0x2ed573,
     thumbnail: dungeon.boss_image_url ? { url: dungeon.boss_image_url } : undefined,
-    image: dungeon.boss_image_url ? { url: dungeon.boss_image_url } : undefined,
     fields,
     footer: { text: footerText },
     timestamp: new Date().toISOString(),
   };
-}
 
-async function postWebhook(
-  webhookUrl: string | undefined,
-  payload: Record<string, unknown>,
-  wait = false,
-): Promise<{ id?: string } | null> {
-  const trimmed = webhookUrl?.trim();
-  if (!trimmed) return null;
+  const buttons: LinkButtonDef[] = [
+    { label: "S'inscrire au défi", url: joinUrl, emoji: "⚔️" },
+    { label: "Classement du défi", url: eventBoardUrl, emoji: "📊" },
+    { label: "Classement général", url: globalBoardUrl, emoji: "🏆" },
+  ];
 
-  try {
-    const targetUrl = wait
-      ? buildWebhookUrl(trimmed, "", { wait: "true" })
-      : buildWebhookUrl(trimmed);
-    const res = await fetch(targetUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(7000),
-    });
+  const fallbackLinksText = `👉 **[S'inscrire au défi](${joinUrl})** • **[Classement du défi](${eventBoardUrl})** • **[Classement général](${globalBoardUrl})**`;
 
-    if (!res.ok) {
-      console.warn(`Discord webhook returned HTTP ${res.status}`);
-      return null;
-    }
-
-    if (wait) {
-      return (await res.json()) as { id?: string };
-    }
-    return {};
-  } catch (err) {
-    console.warn("Discord webhook failed (non-blocking):", err);
-    return null;
-  }
-}
-
-async function patchWebhookMessage(
-  webhookUrl: string | undefined,
-  messageId: string,
-  payload: Record<string, unknown>,
-): Promise<boolean> {
-  const trimmed = webhookUrl?.trim();
-  if (!trimmed || !messageId) return false;
-
-  try {
-    const targetUrl = buildWebhookUrl(trimmed, `/messages/${messageId}`);
-    const res = await fetch(targetUrl, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!res.ok) {
-      console.warn(`Discord webhook PATCH returned HTTP ${res.status}`);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.warn("Discord webhook PATCH failed (non-blocking):", err);
-    return false;
-  }
+  return { embed, buttons, fallbackLinksText };
 }
 
 export async function sendChallengeLaunchedWebhook(
@@ -193,22 +336,18 @@ export async function sendChallengeLaunchedWebhook(
   dungeon: Dungeon,
   participants: AnnouncementParticipant[] = [],
 ): Promise<string | null> {
-  const embed = buildChallengeAnnouncementEmbed({
+  const { embed, buttons, fallbackLinksText } = buildChallengeAnnouncementContent({
     challenge,
     dungeon,
     participants,
   });
 
-  const result = await postWebhook(
-    process.env.DISCORD_WEBHOOK_URL,
-    {
-      username: "Ashwagandha Dungeon Runner",
-      embeds: [embed],
-    },
-    true,
-  );
-
-  return result?.id ?? null;
+  return sendDiscordMessage({
+    webhookUrl: process.env.DISCORD_WEBHOOK_URL,
+    embeds: [embed],
+    buttons,
+    fallbackLinksText,
+  });
 }
 
 export async function updateChallengeAnnouncementWebhook(input: {
@@ -221,34 +360,44 @@ export async function updateChallengeAnnouncementWebhook(input: {
   const appUrl = getAppUrl();
 
   if (challenge.discord_message_id) {
-    const embed = buildChallengeAnnouncementEmbed({
-      challenge,
-      dungeon,
-      participants,
-      latestJoiner,
+    const { embed, buttons, fallbackLinksText } =
+      buildChallengeAnnouncementContent({
+        challenge,
+        dungeon,
+        participants,
+        latestJoiner,
+      });
+
+    const ok = await editDiscordMessage({
+      webhookUrl: process.env.DISCORD_WEBHOOK_URL,
+      messageId: challenge.discord_message_id,
+      embeds: [embed],
+      buttons,
+      fallbackLinksText,
     });
-    const ok = await patchWebhookMessage(
-      process.env.DISCORD_WEBHOOK_URL,
-      challenge.discord_message_id,
-      { embeds: [embed] },
-    );
     if (ok) return;
   }
 
-  // Fallback for older challenges without a stored discord_message_id
   if (latestJoiner) {
-    await postWebhook(process.env.DISCORD_WEBHOOK_URL, {
-      username: "Ashwagandha Dungeon Runner",
+    const joinUrl = `${appUrl}/?week=${challenge.id}&join=1`;
+    const eventBoardUrl = `${appUrl}/?week=${challenge.id}`;
+    await sendDiscordMessage({
+      webhookUrl: process.env.DISCORD_WEBHOOK_URL,
       embeds: [
         {
           title: `⚔️ ${latestJoiner.name} rejoint le défi !`,
-          description: `**${latestJoiner.name}** (*${latestJoiner.classNameFr}*) vient de s'inscrire pour **${dungeon.name_fr}** !\nTotal inscrits : **${participants.length}**\n\n👉 [⚔️ S'inscrire aussi](${appUrl}/?week=${challenge.id}&join=1)`,
+          description: `**${latestJoiner.name}** (*${latestJoiner.classNameFr}*) vient de s'inscrire pour **${dungeon.name_fr}** !\nTotal inscrits : **${participants.length}**`,
           color: 0x38bdf8,
           thumbnail: dungeon.boss_image_url
             ? { url: dungeon.boss_image_url }
             : undefined,
         },
       ],
+      buttons: [
+        { label: "S'inscrire aussi", url: joinUrl, emoji: "⚔️" },
+        { label: "Classement du défi", url: eventBoardUrl, emoji: "📊" },
+      ],
+      fallbackLinksText: `👉 **[S'inscrire aussi](${joinUrl})** • **[Classement du défi](${eventBoardUrl})**`,
     });
   }
 }
@@ -267,9 +416,7 @@ export async function sendRunSubmittedWebhook(input: {
   screenshotUrl: string;
 }): Promise<void> {
   const scoreWebhookUrl = process.env.DISCORD_SCORE_WEBHOOK_URL;
-  if (!scoreWebhookUrl?.trim()) {
-    return;
-  }
+  if (!scoreWebhookUrl?.trim()) return;
 
   const appUrl = getAppUrl();
   const {
@@ -294,6 +441,7 @@ export async function sendRunSubmittedWebhook(input: {
   if (dethroned) highlights.push("👑 **Couronne Volée (#1) !**");
   if (brokeCrown) highlights.push("🏆 **Nouveau record absolu du donjon !**");
   for (const badge of newBadges) {
+    if (dethroned && badge.badge_key === "crown_stealer") continue;
     const label = BADGE_LABEL_FR[badge.badge_key];
     if (label && !highlights.includes(label)) {
       highlights.push(label);
@@ -312,10 +460,6 @@ export async function sendRunSubmittedWebhook(input: {
   if (run.note?.trim()) {
     descriptionParts.push(`> « ${run.note.trim()} »`);
   }
-  descriptionParts.push(
-    "",
-    `📊 **[Classement de ce défi](${eventBoardUrl})**  •  🏆 **[Classement général](${globalBoardUrl})**`,
-  );
 
   const fields = [
     { name: "🏰 Donjon", value: `${dungeon.name_fr}\n*(Niv. ${dungeon.level})*`, inline: true },
@@ -352,8 +496,8 @@ export async function sendRunSubmittedWebhook(input: {
   const hasPublicImage =
     screenshotUrl.startsWith("http://") || screenshotUrl.startsWith("https://");
 
-  await postWebhook(scoreWebhookUrl, {
-    username: "Ashwagandha Dungeon Runner",
+  await sendDiscordMessage({
+    webhookUrl: scoreWebhookUrl,
     embeds: [
       {
         title: `⚔️ ${playerName} a terminé ${dungeon.name_fr} !`,
@@ -374,6 +518,11 @@ export async function sendRunSubmittedWebhook(input: {
         timestamp: run.created_at,
       },
     ],
+    buttons: [
+      { label: "Classement de ce défi", url: eventBoardUrl, emoji: "📊" },
+      { label: "Classement général", url: globalBoardUrl, emoji: "🏆" },
+    ],
+    fallbackLinksText: `📊 **[Classement de ce défi](${eventBoardUrl})**  •  🏆 **[Classement général](${globalBoardUrl})**`,
   });
 }
 
@@ -388,6 +537,8 @@ export async function sendDethronedWebhook(input: {
   deltaLabel: string;
 }): Promise<void> {
   const appUrl = getAppUrl();
+  const eventBoardUrl = `${appUrl}/?week=${input.challenge.id}`;
+  const globalBoardUrl = `${appUrl}/leaderboard`;
   const newName = input.newLeader.dofus_name || input.newLeader.discord_nickname;
   const oldName =
     input.previousLeader.dofus_name || input.previousLeader.discord_nickname;
@@ -400,18 +551,23 @@ export async function sendDethronedWebhook(input: {
     stats.push(`🎯 **${input.score} pts**`);
   }
 
-  await postWebhook(process.env.DISCORD_WEBHOOK_URL, {
-    username: "Ashwagandha Dungeon Runner",
+  await sendDiscordMessage({
+    webhookUrl: process.env.DISCORD_WEBHOOK_URL,
     embeds: [
       {
         title: "👑 Couronne volée !",
-        description: `**${newName}** vient de détrôner **${oldName}** sur **${input.dungeon.name_fr}** !\n\n${stats.join("  •  ")}\n${input.deltaLabel}\n\n👉 [📊 Classement du défi](${appUrl}/?week=${input.challenge.id})  •  [🏆 Classement général](${appUrl}/leaderboard)`,
+        description: `**${newName}** vient de détrôner **${oldName}** sur **${input.dungeon.name_fr}** !\n\n${stats.join("  •  ")}\n${input.deltaLabel}`,
         color: 0xf5b942,
         thumbnail: input.dungeon.boss_image_url
           ? { url: input.dungeon.boss_image_url }
           : undefined,
       },
     ],
+    buttons: [
+      { label: "Classement du défi", url: eventBoardUrl, emoji: "📊" },
+      { label: "Classement général", url: globalBoardUrl, emoji: "🏆" },
+    ],
+    fallbackLinksText: `📊 **[Classement du défi](${eventBoardUrl})**  •  🏆 **[Classement général](${globalBoardUrl})**`,
   });
 }
 
@@ -422,6 +578,8 @@ export async function sendWeekClosedWebhook(input: {
   profilesById: Record<string, Profile>;
 }): Promise<void> {
   const appUrl = getAppUrl();
+  const eventBoardUrl = `${appUrl}/?week=${input.challenge.id}`;
+  const globalBoardUrl = `${appUrl}/leaderboard`;
   const medals = ["🥇", "🥈", "🥉"];
 
   const lines = input.results.slice(0, 5).map((r) => {
@@ -432,15 +590,15 @@ export async function sendWeekClosedWebhook(input: {
     return `${prefix} **${name}** — **${r.points} pts**${crownTag}`;
   });
 
-  await postWebhook(process.env.DISCORD_WEBHOOK_URL, {
-    username: "Ashwagandha Dungeon Runner",
+  await sendDiscordMessage({
+    webhookUrl: process.env.DISCORD_WEBHOOK_URL,
     embeds: [
       {
         title: `🏆 Podium final — Semaine ${input.challenge.week_number}`,
         description:
           lines.length > 0
-            ? `${lines.join("\n")}\n\n👉 [📊 Classement du défi](${appUrl}/?week=${input.challenge.id})  •  [🏆 Classement général](${appUrl}/leaderboard)`
-            : `Aucune run enregistrée cette semaine.\n\n👉 [🏆 Voir le classement général](${appUrl}/leaderboard)`,
+            ? lines.join("\n")
+            : "Aucune run enregistrée cette semaine.",
         color: 0xff5c5c,
         thumbnail: input.dungeon.boss_image_url
           ? { url: input.dungeon.boss_image_url }
@@ -450,6 +608,11 @@ export async function sendWeekClosedWebhook(input: {
         },
       },
     ],
+    buttons: [
+      { label: "Classement du défi", url: eventBoardUrl, emoji: "📊" },
+      { label: "Classement général", url: globalBoardUrl, emoji: "🏆" },
+    ],
+    fallbackLinksText: `📊 **[Classement du défi](${eventBoardUrl})**  •  🏆 **[Classement général](${globalBoardUrl})**`,
   });
 }
 
@@ -462,6 +625,9 @@ export async function sendTwoDayReminderWebhook(input: {
   pendingNames: string[];
 }): Promise<void> {
   const appUrl = getAppUrl();
+  const joinUrl = `${appUrl}/?week=${input.challenge.id}&join=1`;
+  const eventBoardUrl = `${appUrl}/?week=${input.challenge.id}`;
+  const globalBoardUrl = `${appUrl}/leaderboard`;
   const endsUnix = Math.floor(Date.parse(input.challenge.ends_at) / 1000);
 
   const fields = [
@@ -485,12 +651,12 @@ export async function sendTwoDayReminderWebhook(input: {
     });
   }
 
-  await postWebhook(process.env.DISCORD_WEBHOOK_URL, {
-    username: "Ashwagandha Dungeon Runner",
+  await sendDiscordMessage({
+    webhookUrl: process.env.DISCORD_WEBHOOK_URL,
     embeds: [
       {
         title: `⏳ Plus que 2 jours ! — ${input.dungeon.name_fr}`,
-        description: `Deux jours avant la clôture de la **Semaine ${input.challenge.week_number}** !\n👉 [⚔️ S'inscrire / Envoyer sa run](${appUrl}/?week=${input.challenge.id})  •  [🏆 Classement général](${appUrl}/leaderboard)`,
+        description: `Deux jours avant la clôture de la **Semaine ${input.challenge.week_number}** !`,
         color: 0xff5c5c,
         thumbnail: input.dungeon.boss_image_url
           ? { url: input.dungeon.boss_image_url }
@@ -498,5 +664,11 @@ export async function sendTwoDayReminderWebhook(input: {
         fields,
       },
     ],
+    buttons: [
+      { label: "S'inscrire / Jouer", url: joinUrl, emoji: "⚔️" },
+      { label: "Classement du défi", url: eventBoardUrl, emoji: "📊" },
+      { label: "Classement général", url: globalBoardUrl, emoji: "🏆" },
+    ],
+    fallbackLinksText: `👉 **[S'inscrire / Jouer](${joinUrl})** • **[Classement du défi](${eventBoardUrl})** • **[Classement général](${globalBoardUrl})**`,
   });
 }

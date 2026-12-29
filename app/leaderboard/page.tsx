@@ -20,14 +20,24 @@ async function LeaderboardContent() {
 
   return (
     <div className="space-y-8">
-      <div className="game-card p-6">
-        <h1 className="flex items-center gap-2.5 text-3xl font-bold text-white">
-          <Trophy className="h-8 w-8 text-[#f5b942]" />
-          {dict.leaderboard.title} — {dict.arena.seasonLabel} {data.season}
-        </h1>
-        <p className="mt-1 text-sm font-semibold text-[#c2b8d9]">
-          {dict.leaderboard.subtitle}
-        </p>
+      <div className="game-card flex flex-wrap items-center justify-between gap-4 p-6">
+        <div>
+          <h1 className="flex items-center gap-2.5 text-3xl font-bold text-white">
+            <Trophy className="h-8 w-8 text-[#f5b942]" />
+            {dict.leaderboard.title} — {dict.arena.seasonLabel} {data.season}
+          </h1>
+          <p className="mt-1 text-sm font-semibold text-[#c2b8d9]">
+            {dict.leaderboard.subtitle}
+          </p>
+        </div>
+        {data.hasActiveWeekLive && (
+          <span className="inline-flex items-center gap-2 rounded-full border-2 border-[#2ed573] bg-[#2ed573]/15 px-3.5 py-1 text-xs font-extrabold text-[#9dffca]">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-[#2ed573]" />
+            {locale === "fr"
+              ? `En direct • inclut la Semaine ${data.activeWeekNumber} (provisoire)`
+              : `Live • includes Week ${data.activeWeekNumber} (provisional)`}
+          </span>
+        )}
       </div>
 
       {data.standings.length === 0 ? (
@@ -67,6 +77,11 @@ async function LeaderboardContent() {
                   <p className="mt-3 font-mono text-2xl font-black text-[#f5b942] tabular-nums">
                     {row.points} pts
                   </p>
+                  {row.livePoints > 0 && (
+                    <p className="text-[11px] font-extrabold text-[#2ed573]">
+                      (+{row.livePoints} {locale === "fr" ? "en cours" : "live"})
+                    </p>
+                  )}
                   <p className="mt-1 text-xs font-bold text-[#c2b8d9]">
                     👑 {row.crowns} • 🏆 {row.wins} • 🗺️ {row.uniqueDungeons}
                   </p>
@@ -116,7 +131,12 @@ async function LeaderboardContent() {
                         </Link>
                       </td>
                       <td className="py-3 pr-2 text-right font-mono font-black text-[#f5b942] tabular-nums">
-                        {row.points}
+                        <div>{row.points}</div>
+                        {row.livePoints > 0 && (
+                          <div className="text-[10px] font-extrabold text-[#2ed573]">
+                            +{row.livePoints} live
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 pr-2 text-right font-mono font-bold text-[#2ed573] tabular-nums">
                         {row.wins}

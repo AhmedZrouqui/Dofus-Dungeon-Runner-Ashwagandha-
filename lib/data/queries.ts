@@ -1,3 +1,4 @@
+import { computeWeeklyResults } from "@/lib/domain/points";
 import { findDungeonCrown, rankChallengeRuns } from "@/lib/domain/ranking";
 import type {
   BadgeKey,
@@ -531,6 +532,7 @@ export async function getDungeonDetailData(
 export interface SeasonStandingRow {
   profile: Profile;
   points: number;
+  livePoints: number;
   wins: number;
   podiums: number;
   crowns: number;
@@ -541,10 +543,13 @@ export async function getSeasonLeaderboardData(): Promise<{
   isDemoMode: boolean;
   standings: SeasonStandingRow[];
   season: number;
+  hasActiveWeekLive: boolean;
+  activeWeekNumber: number | null;
 }> {
   let profiles: Profile[];
   let results: WeeklyResultDraft[];
   let runs: Run[];
+  let challenges: WeeklyChallenge[];
   let isDemoMode = false;
 
   if (!isSupabaseConfigured()) {
@@ -552,16 +557,42 @@ export async function getSeasonLeaderboardData(): Promise<{
     profiles = DEMO_PROFILES;
     results = DEMO_WEEKLY_RESULTS;
     runs = DEMO_RUNS;
+    challenges = DEMO_CHALLENGES;
   } else {
     const supabase = await createServerSupabaseClient();
-    const [pRes, wrRes, rRes] = await Promise.all([
+    const [pRes, wrRes, rRes, chRes] = await Promise.all([
       supabase.from("profiles").select("*"),
       supabase.from("weekly_results").select("*"),
       supabase.from("runs").select("*"),
+      supabase.from("weekly_challenges").select("*"),
     ]);
     profiles = (pRes.data as Profile[] | null) ?? [];
     results = (wrRes.data as WeeklyResultDraft[] | null) ?? [];
     runs = (rRes.data as Run[] | null) ?? [];
+    challenges = (chRes.data as WeeklyChallenge[] | null) ?? [];
+  }
+
+  // Merge finalized weekly_results with live provisional results from active challenge(s)
+  const finalizedChallengeIds = new Set(results.map((r) => r.challenge_id));
+  const activeChallenge =
+    challenges.find(
+      (c) => c.status === "active" && !finalizedChallengeIds.has(c.id),
+    ) ?? null;
+
+  let liveResults: WeeklyResultDraft[] = [];
+  if (activeChallenge) {
+    const activeRuns = runs.filter((r) => r.challenge_id === activeChallenge.id);
+    const priorDungeonRuns = runs.filter(
+      (r) =>
+        r.dungeon_id === activeChallenge.dungeon_id &&
+        r.challenge_id !== activeChallenge.id,
+    );
+    liveResults = computeWeeklyResults({
+      challengeId: activeChallenge.id,
+      rankingMode: activeChallenge.ranking_mode,
+      challengeRuns: activeRuns,
+      priorDungeonRuns,
+    });
   }
 
   const crownsByProfile = new Map<string, number>();
@@ -588,10 +619,31 @@ export async function getSeasonLeaderboardData(): Promise<{
     }
   }
 
-  const stats = new Map<string, { points: number; wins: number; podiums: number }>();
+  const stats = new Map<
+    string,
+    { points: number; livePoints: number; wins: number; podiums: number }
+  >();
   for (const row of results) {
-    const cur = stats.get(row.profile_id) ?? { points: 0, wins: 0, podiums: 0 };
+    const cur = stats.get(row.profile_id) ?? {
+      points: 0,
+      livePoints: 0,
+      wins: 0,
+      podiums: 0,
+    };
     cur.points += row.points;
+    if (row.rank === 1) cur.wins += 1;
+    if (row.rank <= 3) cur.podiums += 1;
+    stats.set(row.profile_id, cur);
+  }
+  for (const row of liveResults) {
+    const cur = stats.get(row.profile_id) ?? {
+      points: 0,
+      livePoints: 0,
+      wins: 0,
+      podiums: 0,
+    };
+    cur.points += row.points;
+    cur.livePoints += row.points;
     if (row.rank === 1) cur.wins += 1;
     if (row.rank <= 3) cur.podiums += 1;
     stats.set(row.profile_id, cur);
@@ -599,10 +651,16 @@ export async function getSeasonLeaderboardData(): Promise<{
 
   const standings: SeasonStandingRow[] = profiles
     .map((profile) => {
-      const s = stats.get(profile.id) ?? { points: 0, wins: 0, podiums: 0 };
+      const s = stats.get(profile.id) ?? {
+        points: 0,
+        livePoints: 0,
+        wins: 0,
+        podiums: 0,
+      };
       return {
         profile,
         points: s.points,
+        livePoints: s.livePoints,
         wins: s.wins,
         podiums: s.podiums,
         crowns: crownsByProfile.get(profile.id) ?? 0,
@@ -617,7 +675,13 @@ export async function getSeasonLeaderboardData(): Promise<{
         b.uniqueDungeons - a.uniqueDungeons,
     );
 
-  return { isDemoMode, standings, season: 1 };
+  return {
+    isDemoMode,
+    standings,
+    season: activeChallenge?.season ?? 1,
+    hasActiveWeekLive: liveResults.length > 0,
+    activeWeekNumber: activeChallenge?.week_number ?? null,
+  };
 }
 
 export async function getPlayerProfileData(profileId: string): Promise<{
@@ -719,8 +783,43 @@ export async function getPlayerProfileData(profileId: string): Promise<{
   }));
 
   const playerResults = results.filter((r) => r.profile_id === profileId);
-  const points = playerResults.reduce((acc, r) => acc + r.points, 0);
-  const wins = playerResults.filter((r) => r.rank === 1).length;
+  let livePoints = 0;
+  let liveWin = 0;
+  const activeChallenge = !isSupabaseConfigured()
+    ? DEMO_CHALLENGES.find((c) => c.status === "active") ?? null
+    : (
+        await (await createServerSupabaseClient())
+          .from("weekly_challenges")
+          .select("*")
+          .eq("status", "active")
+          .maybeSingle()
+      ).data as WeeklyChallenge | null;
+
+  if (
+    activeChallenge &&
+    !playerResults.some((r) => r.challenge_id === activeChallenge.id)
+  ) {
+    const activeRuns = runs.filter((r) => r.challenge_id === activeChallenge.id);
+    const priorDungeonRuns = runs.filter(
+      (r) =>
+        r.dungeon_id === activeChallenge.dungeon_id &&
+        r.challenge_id !== activeChallenge.id,
+    );
+    const liveDrafts = computeWeeklyResults({
+      challengeId: activeChallenge.id,
+      rankingMode: activeChallenge.ranking_mode,
+      challengeRuns: activeRuns,
+      priorDungeonRuns,
+    });
+    const mine = liveDrafts.find((d) => d.profile_id === profileId);
+    if (mine) {
+      livePoints = mine.points;
+      if (mine.rank === 1) liveWin = 1;
+    }
+  }
+
+  const points = playerResults.reduce((acc, r) => acc + r.points, 0) + livePoints;
+  const wins = playerResults.filter((r) => r.rank === 1).length + liveWin;
   const uniqueDungeons = new Set(playerRuns.map((r) => r.dungeon_id)).size;
 
   return {

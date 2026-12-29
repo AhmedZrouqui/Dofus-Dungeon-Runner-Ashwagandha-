@@ -3,9 +3,15 @@
 import confetti from "canvas-confetti";
 import { useMemo, useState } from "react";
 import { Dices, Sparkles } from "lucide-react";
+import {
+  DIFFICULTY_GROUPS,
+  DIFFICULTY_LEVELS,
+  matchesDifficultyFilter,
+} from "@/lib/domain/difficulty";
 import type { Dungeon, Locale } from "@/lib/domain/types";
 import { getDictionary, pickLocalized } from "@/lib/i18n/dictionaries";
 import { BossAvatar } from "@/components/ui/BossAvatar";
+import { DifficultyChip } from "@/components/ui/DifficultyChip";
 
 const SLICE_COLORS = [
   "#f5b942",
@@ -47,6 +53,7 @@ export function DestinyWheel({
 }: DestinyWheelProps) {
   const dict = getDictionary(locale);
   const [bracket, setBracket] = useState<string>("all");
+  const [diffFilter, setDiffFilter] = useState<string>("all");
   const [excludeRecent, setExcludeRecent] = useState(true);
   const [rotation, setRotation] = useState(0);
   const [spinning, setSpinning] = useState(false);
@@ -57,11 +64,12 @@ export function DestinyWheel({
     const recentSet = new Set(recentDungeonIds);
     const filtered = dungeons.filter((d) => {
       if (d.level < b.min || d.level > b.max) return false;
+      if (!matchesDifficultyFilter(d.difficulty, diffFilter)) return false;
       if (excludeRecent && recentSet.has(d.id)) return false;
       return true;
     });
     return filtered.slice(0, 16);
-  }, [dungeons, recentDungeonIds, bracket, excludeRecent]);
+  }, [dungeons, recentDungeonIds, bracket, diffFilter, excludeRecent]);
 
   const sliceAngle = candidates.length > 0 ? 360 / candidates.length : 360;
 
@@ -116,7 +124,7 @@ export function DestinyWheel({
         </label>
       </div>
 
-      <div className="mb-6 flex flex-wrap gap-2">
+      <div className="mb-3 flex flex-wrap gap-2">
         {BRACKETS.map((b) => (
           <button
             key={b.key}
@@ -133,6 +141,43 @@ export function DestinyWheel({
             {locale === "fr" ? b.labelFr : b.labelEn}
           </button>
         ))}
+      </div>
+
+      <div className="mb-6 flex flex-wrap items-center gap-2">
+        {DIFFICULTY_GROUPS.map((g) => (
+          <button
+            key={g.key}
+            type="button"
+            disabled={spinning}
+            onClick={() => {
+              setDiffFilter(g.key);
+              setWinner(null);
+            }}
+            className={`game-btn px-2.5 py-1 text-[11px] ${
+              diffFilter === g.key ? "game-btn-sky" : "game-btn-ghost"
+            }`}
+          >
+            {locale === "fr" ? g.labelFr : g.labelEn}
+          </button>
+        ))}
+        <select
+          disabled={spinning}
+          value={diffFilter.startsWith("exact:") ? diffFilter : ""}
+          onChange={(e) => {
+            setDiffFilter(e.target.value || "all");
+            setWinner(null);
+          }}
+          className="rounded-xl border-2 border-[#3a3357] bg-[#141120] px-2.5 py-1 text-[11px] font-bold text-white outline-none focus:border-[#38bdf8]"
+        >
+          <option value="">
+            {locale === "fr" ? "Étoile exacte..." : "Exact star..."}
+          </option>
+          {DIFFICULTY_LEVELS.map((lvl) => (
+            <option key={lvl.stars} value={`exact:${lvl.stars}`}>
+              ★ {lvl.stars}/10 — {lvl.label}
+            </option>
+          ))}
+        </select>
       </div>
 
       {candidates.length === 0 ? (
@@ -230,6 +275,11 @@ export function DestinyWheel({
                   {dict.common.levelShort} {winner.level} •{" "}
                   {pickLocalized(locale, winner.area_fr, winner.area_en)}
                 </p>
+                {winner.difficulty && (
+                  <div className="mt-2 flex justify-center">
+                    <DifficultyChip difficulty={winner.difficulty} size="sm" />
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => onSelectDungeon(winner)}

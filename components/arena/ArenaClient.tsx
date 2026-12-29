@@ -27,6 +27,7 @@ import { getDictionary, pickLocalized } from "@/lib/i18n/dictionaries";
 import { getScreenshotPublicUrl } from "@/lib/supabase/env";
 import { BossAvatar } from "@/components/ui/BossAvatar";
 import { ClassChip } from "@/components/ui/ClassChip";
+import { DifficultyChip } from "@/components/ui/DifficultyChip";
 import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
 import { ScreenshotLightbox } from "@/components/ui/ScreenshotLightbox";
 import { SubmitRunModal } from "@/components/ui/SubmitRunModal";
@@ -252,6 +253,7 @@ export function ArenaClient({
                 <span className="rounded-full border-2 border-[#38bdf8]/50 bg-[#38bdf8]/15 px-3 py-0.5 text-xs font-extrabold text-[#bae6fd]">
                   {dict.common.levelShort} {dungeon.level}
                 </span>
+                <DifficultyChip difficulty={dungeon.difficulty} size="md" />
               </div>
 
               <h1 className="text-3xl font-bold leading-tight text-white sm:text-4xl">
@@ -338,7 +340,7 @@ export function ArenaClient({
                   }`}
                 >
                   <Swords className="h-4 w-4" />
-                  {data.isJoined ? `✓ ${dict.arena.joinedBtn}` : dict.arena.joinBtn}
+                  {data.isJoined ? dict.arena.joinedBtn : dict.arena.joinBtn}
                 </button>
                 <button
                   type="button"

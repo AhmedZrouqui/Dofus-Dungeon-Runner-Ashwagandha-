@@ -10,7 +10,7 @@ Ce guide explique pas à pas comment connecter **Supabase**, **Discord** et **Ve
 
 1. Crée un projet sur [supabase.com](https://supabase.com).
 2. Ouvre **SQL Editor → New query**.
-3. Colle et exécute l'intégralité du fichier [`supabase/migrations/001_initial_schema.sql`](./supabase/migrations/001_initial_schema.sql), puis [`supabase/migrations/002_enhancements.sql`](./supabase/migrations/002_enhancements.sql), puis [`supabase/migrations/003_discord_webhooks.sql`](./supabase/migrations/003_discord_webhooks.sql).
+3. Colle et exécute l'intégralité du fichier [`supabase/migrations/001_initial_schema.sql`](./supabase/migrations/001_initial_schema.sql), puis [`supabase/migrations/002_enhancements.sql`](./supabase/migrations/002_enhancements.sql), puis [`supabase/migrations/003_discord_webhooks.sql`](./supabase/migrations/003_discord_webhooks.sql), puis [`supabase/migrations/004_dungeon_difficulty.sql`](./supabase/migrations/004_dungeon_difficulty.sql).
    - Cela crée les 8 tables, les triggers de sécurité, les règles RLS, le rappel Discord J-2, la sauvegarde perso/classe par défi et le bucket public `run-screenshots` (PNG/JPG/WebP, max 8 Mo — compressé automatiquement en WebP côté navigateur).
 4. Récupère tes clés dans **Project Settings → API** :
    - `NEXT_PUBLIC_SUPABASE_URL`

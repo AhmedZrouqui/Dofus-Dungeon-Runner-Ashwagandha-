@@ -70,6 +70,7 @@ export interface Dungeon {
   area_fr: string;
   area_en: string;
   level: number;
+  difficulty?: number | null;
   boss_image_url: string | null;
 }
 
