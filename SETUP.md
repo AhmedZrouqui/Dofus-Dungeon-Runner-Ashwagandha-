@@ -10,7 +10,7 @@ Ce guide explique pas à pas comment connecter **Supabase**, **Discord** et **Ve
 
 1. Crée un projet sur [supabase.com](https://supabase.com).
 2. Ouvre **SQL Editor → New query**.
-3. Colle et exécute l'intégralité du fichier [`supabase/migrations/001_initial_schema.sql`](./supabase/migrations/001_initial_schema.sql), puis [`supabase/migrations/002_enhancements.sql`](./supabase/migrations/002_enhancements.sql).
+3. Colle et exécute l'intégralité du fichier [`supabase/migrations/001_initial_schema.sql`](./supabase/migrations/001_initial_schema.sql), puis [`supabase/migrations/002_enhancements.sql`](./supabase/migrations/002_enhancements.sql), puis [`supabase/migrations/003_discord_webhooks.sql`](./supabase/migrations/003_discord_webhooks.sql).
    - Cela crée les 8 tables, les triggers de sécurité, les règles RLS, le rappel Discord J-2, la sauvegarde perso/classe par défi et le bucket public `run-screenshots` (PNG/JPG/WebP, max 8 Mo — compressé automatiquement en WebP côté navigateur).
 4. Récupère tes clés dans **Project Settings → API** :
    - `NEXT_PUBLIC_SUPABASE_URL`
@@ -43,9 +43,9 @@ Ce guide explique pas à pas comment connecter **Supabase**, **Discord** et **Ve
    - `http://localhost:3000/auth/callback`
    - `https://ton-projet.vercel.app/auth/callback`
 
-### C. Webhook du salon de défis
-1. Dans ton salon Discord de défis → **Modifier le salon → Intégrations → Webhooks → Nouveau webhook**.
-2. Copie l'URL dans `DISCORD_WEBHOOK_URL`.
+### C. Webhooks Discord (annonces + scores)
+1. Dans ton salon Discord d'**annonces de défis** → **Modifier le salon → Intégrations → Webhooks → Nouveau webhook** → copie l'URL dans `DISCORD_WEBHOOK_URL`.
+2. Dans ton salon Discord de **scores / résultats** → crée un second webhook → copie l'URL dans `DISCORD_SCORE_WEBHOOK_URL` (publie chaque run terminée avec le score, son rang, les badges/First Blood, la capture et les liens vers les classements).
 
 ---
 

@@ -9,7 +9,7 @@ import {
   formatBytesCompact,
 } from "@/lib/client/compress-image";
 import { DOFUS_CLASSES } from "@/lib/data/classes";
-import { calculateRunScore } from "@/lib/domain/score";
+import { calculateRunScore, getScoreTier } from "@/lib/domain/score";
 import { parseDuration } from "@/lib/domain/time-parser";
 import type {
   DofusClassSlug,
@@ -296,16 +296,28 @@ export function SubmitRunModal({
                 </span>
               </div>
             </div>
-            {estimatedScore && (
-              <div className="mt-2 flex flex-wrap gap-2 text-xs font-bold">
-                <span className="rounded-lg bg-[#1e1a2e] px-2.5 py-1 text-[#ffe29e]">
-                  ⏱️ {dict.common.time} : {estimatedScore.timeScore}
-                </span>
-                <span className="rounded-lg bg-[#1e1a2e] px-2.5 py-1 text-[#7dd3fc]">
-                  🔄 {dict.common.turns} : {estimatedScore.turnsScore}
-                </span>
-              </div>
-            )}
+            {estimatedScore && (() => {
+              const tier = getScoreTier(estimatedScore.total);
+              return (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-bold">
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold text-white"
+                    style={{
+                      borderColor: `${tier.color}88`,
+                      backgroundColor: `${tier.color}22`,
+                    }}
+                  >
+                    {tier.emoji} {locale === "fr" ? tier.labelFr : tier.labelEn}
+                  </span>
+                  <span className="rounded-lg bg-[#1e1a2e] px-2.5 py-1 text-[#ffe29e]">
+                    ⏱️ {dict.common.time} : {estimatedScore.timeScore}
+                  </span>
+                  <span className="rounded-lg bg-[#1e1a2e] px-2.5 py-1 text-[#7dd3fc]">
+                    🔄 {dict.common.turns} : {estimatedScore.turnsScore}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
 
           <div>

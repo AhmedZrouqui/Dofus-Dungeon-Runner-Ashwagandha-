@@ -19,7 +19,8 @@ import type {
   WeeklyChallenge,
 } from "@/lib/domain/types";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
-import { sendDethronedWebhook } from "./webhooks";
+import { getScreenshotPublicUrl } from "@/lib/supabase/env";
+import { sendDethronedWebhook, sendRunSubmittedWebhook } from "./webhooks";
 
 export const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
 
@@ -126,10 +127,11 @@ export async function recordRunAndEvaluate(
     input.dungeon.id,
   ];
 
+  const scoreBreakdown = calculateRunScore(input.durationSeconds, input.turns);
   const computedScore =
     input.score !== null && input.score !== undefined
       ? input.score
-      : calculateRunScore(input.durationSeconds, input.turns).total;
+      : scoreBreakdown.total;
 
   const { data: insertedRun, error: insertError } = await supabase
     .from("runs")
@@ -224,6 +226,35 @@ export async function recordRunAndEvaluate(
       );
     }
   }
+
+  let currentRank: number | null = null;
+  let totalPlayers: number | null = null;
+  if (input.challenge) {
+    const rankedAfter = rankChallengeRuns(
+      [...priorChallengeRuns, run],
+      rankingMode,
+    );
+    const mine = rankedAfter.find((e) => e.profileId === input.profile.id);
+    currentRank = mine?.rank ?? null;
+    totalPlayers = rankedAfter.length;
+  }
+
+  void sendRunSubmittedWebhook({
+    run,
+    profile: input.profile,
+    dungeon: input.dungeon,
+    challenge: input.challenge,
+    scoreBreakdown: {
+      ...scoreBreakdown,
+      total: computedScore,
+    },
+    currentRank,
+    totalPlayers,
+    dethroned,
+    brokeCrown,
+    newBadges,
+    screenshotUrl: getScreenshotPublicUrl(run.screenshot_path),
+  });
 
   return {
     run,

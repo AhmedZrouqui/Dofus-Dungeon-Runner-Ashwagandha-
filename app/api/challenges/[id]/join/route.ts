@@ -1,4 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { getDofusClassName } from "@/lib/data/classes";
+import { syncChallengeAnnouncement } from "@/lib/discord/announcement-sync";
 import { DOFUS_CLASS_SLUGS, type DofusClassSlug } from "@/lib/domain/types";
 import { createServerSupabaseClient, getCurrentAuthContext } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -79,6 +81,11 @@ export async function POST(
       .eq("id", profile.id);
   }
 
+  void syncChallengeAnnouncement(challengeId, {
+    name: finalName || profile.discord_nickname,
+    classNameFr: getDofusClassName(finalClass, "fr"),
+  });
+
   return NextResponse.json({
     joined: true,
     dofus_name: finalName,
@@ -110,6 +117,8 @@ export async function DELETE(
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
+
+  void syncChallengeAnnouncement(challengeId);
 
   return NextResponse.json({ joined: false });
 }

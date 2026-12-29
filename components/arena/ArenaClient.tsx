@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { ArenaData, HydratedRun } from "@/lib/data/queries";
 import { getEffectiveScore, getFinishOrder } from "@/lib/domain/ranking";
+import { getScoreTier } from "@/lib/domain/score";
 import { formatDuration } from "@/lib/domain/time-parser";
 import {
   REACTION_EMOJIS,
@@ -35,6 +36,7 @@ interface ArenaClientProps {
   data: ArenaData;
   currentProfile: Profile | null;
   locale: Locale;
+  autoOpenJoin?: boolean;
 }
 
 interface CountdownParts {
@@ -81,7 +83,12 @@ function useCountdownParts(endsAt: string | undefined): CountdownParts {
   return parts;
 }
 
-export function ArenaClient({ data, currentProfile, locale }: ArenaClientProps) {
+export function ArenaClient({
+  data,
+  currentProfile,
+  locale,
+  autoOpenJoin = false,
+}: ArenaClientProps) {
   const dict = getDictionary(locale);
   const {
     selectedChallenge,
@@ -94,7 +101,13 @@ export function ArenaClient({ data, currentProfile, locale }: ArenaClientProps) 
     characterPresets,
   } = data;
 
-  const [joinOpen, setJoinOpen] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(() =>
+    Boolean(
+      autoOpenJoin &&
+        selectedChallenge?.status === "active" &&
+        currentProfile,
+    ),
+  );
   const [submitOpen, setSubmitOpen] = useState(false);
   const [feedRuns, setFeedRuns] = useState<HydratedRun[]>(data.feedRuns);
   const [lightbox, setLightbox] = useState<{ url: string; caption: string } | null>(
@@ -471,6 +484,21 @@ export function ArenaClient({ data, currentProfile, locale }: ArenaClientProps) 
                     {score}{" "}
                     <span className="text-xs font-bold text-[#9f95ba]">pts</span>
                   </div>
+                  {(() => {
+                    const tier = getScoreTier(score);
+                    return (
+                      <span
+                        className="mt-1 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold"
+                        style={{
+                          borderColor: `${tier.color}88`,
+                          backgroundColor: `${tier.color}22`,
+                          color: "#fff9ed",
+                        }}
+                      >
+                        {tier.emoji} {locale === "fr" ? tier.labelFr : tier.labelEn}
+                      </span>
+                    );
+                  })()}
                   <div className="mt-1.5 flex flex-wrap justify-center gap-2 font-mono text-xs font-bold tabular-nums">
                     <span className="rounded-lg bg-[#141120] px-2.5 py-1 text-[#f5b942]">
                       {formatDuration(entry.bestRun.duration_seconds)}
@@ -490,9 +518,17 @@ export function ArenaClient({ data, currentProfile, locale }: ArenaClientProps) 
       {/* Personal best table + activity feed */}
       <div className="grid gap-8 lg:grid-cols-[1.3fr_1fr]">
         <section className="game-card overflow-hidden p-5 sm:p-6">
-          <h2 className="mb-4 text-xl font-bold text-white">
-            📊 {dict.arena.leaderboardTitle}
-          </h2>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold text-white">
+              📊 {dict.arena.leaderboardTitle}
+            </h2>
+            <Link
+              href="/leaderboard"
+              className="game-btn game-btn-ghost px-3 py-1.5 text-xs text-[#ffe29e]"
+            >
+              🏆 {dict.leaderboard.title}
+            </Link>
+          </div>
           {ranked.length === 0 ? (
             <p className="rounded-2xl border-2 border-dashed border-[#3a3357] p-8 text-center font-bold text-[#c2b8d9]">
               {dict.arena.emptyRuns}
@@ -711,7 +747,16 @@ export function ArenaClient({ data, currentProfile, locale }: ArenaClientProps) 
 
       <JoinChallengeModal
         open={joinOpen}
-        onClose={() => setJoinOpen(false)}
+        onClose={() => {
+          setJoinOpen(false);
+          if (typeof window !== "undefined") {
+            const u = new URL(window.location.href);
+            if (u.searchParams.has("join")) {
+              u.searchParams.delete("join");
+              window.history.replaceState({}, "", `${u.pathname}${u.search}`);
+            }
+          }
+        }}
         challengeId={selectedChallenge.id}
         challengeTitle={challengeTitle}
         presets={characterPresets}

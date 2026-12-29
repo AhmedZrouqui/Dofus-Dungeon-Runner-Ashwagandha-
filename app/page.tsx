@@ -20,21 +20,22 @@ function ArenaSkeleton() {
 async function ArenaContent({
   searchParams,
 }: {
-  searchParams: Promise<{ week?: string }>;
+  searchParams: Promise<{ week?: string; join?: string }>;
 }) {
-  const [{ week }, { profile }, locale] = await Promise.all([
+  const [{ week, join }, { profile }, locale] = await Promise.all([
     searchParams,
     getCurrentAuthContext(),
     getServerLocale(),
   ]);
   const data = await getArenaData(week, profile?.id ?? null);
-  const arenaKey = `${data.selectedChallenge?.id ?? "none"}-${data.feedRuns.length}-${data.participants.length}-${data.isJoined ? 1 : 0}`;
+  const arenaKey = `${data.selectedChallenge?.id ?? "none"}-${data.feedRuns.length}-${data.participants.length}-${data.isJoined ? 1 : 0}-${join === "1" ? 1 : 0}`;
   return (
     <ArenaClient
       key={arenaKey}
       data={data}
       currentProfile={profile}
       locale={locale}
+      autoOpenJoin={join === "1"}
     />
   );
 }
@@ -42,7 +43,7 @@ async function ArenaContent({
 export default function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ week?: string }>;
+  searchParams: Promise<{ week?: string; join?: string }>;
 }) {
   return (
     <Suspense fallback={<ArenaSkeleton />}>

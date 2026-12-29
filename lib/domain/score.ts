@@ -4,15 +4,24 @@ export interface RunScoreBreakdown {
   turnsScore: number;
 }
 
+export interface ScoreTier {
+  key:
+    | "legendary"
+    | "master"
+    | "champion"
+    | "adventurer"
+    | "apprentice"
+    | "survivor";
+  emoji: string;
+  labelFr: string;
+  labelEn: string;
+  color: string;
+}
+
 /**
  * Computes a fair 1–1000 score purely from clear time (seconds) and turns.
  * Half of the score (max 500) comes from speed; half (max 500) from low turn count.
  * Finishing earlier or later during the week never affects this score.
- *
- * Benchmarks:
- * - 3m00s (180s) → 333 time pts   |  6 turns  → 333 turn pts  (≈ 666 total)
- * - 6m00s (360s) → 250 time pts   | 12 turns  → 250 turn pts  (≈ 500 total)
- * - 12m00s (720s) → 167 time pts  | 24 turns  → 167 turn pts  (≈ 334 total)
  */
 export function calculateRunScore(
   durationSeconds: number,
@@ -26,4 +35,59 @@ export function calculateRunScore(
   const total = Math.max(1, timeScore + turnsScore);
 
   return { total, timeScore, turnsScore };
+}
+
+export function getScoreTier(score: number): ScoreTier {
+  if (score >= 800) {
+    return {
+      key: "legendary",
+      emoji: "🔥",
+      labelFr: "Légendaire",
+      labelEn: "Legendary",
+      color: "#ff5c5c",
+    };
+  }
+  if (score >= 680) {
+    return {
+      key: "master",
+      emoji: "💎",
+      labelFr: "Maître du Donjon",
+      labelEn: "Dungeon Master",
+      color: "#38bdf8",
+    };
+  }
+  if (score >= 560) {
+    return {
+      key: "champion",
+      emoji: "⚔️",
+      labelFr: "Champion",
+      labelEn: "Champion",
+      color: "#f5b942",
+    };
+  }
+  if (score >= 440) {
+    return {
+      key: "adventurer",
+      emoji: "🛡️",
+      labelFr: "Aventurier",
+      labelEn: "Adventurer",
+      color: "#2ed573",
+    };
+  }
+  if (score >= 320) {
+    return {
+      key: "apprentice",
+      emoji: "🌱",
+      labelFr: "Apprenti",
+      labelEn: "Apprentice",
+      color: "#a78bfa",
+    };
+  }
+  return {
+    key: "survivor",
+    emoji: "🐢",
+    labelFr: "Survivant",
+    labelEn: "Survivor",
+    color: "#94a3b8",
+  };
 }

@@ -87,6 +87,7 @@ export interface WeeklyChallenge {
   ends_at: string;
   status: ChallengeStatus;
   reminder_2d_sent?: boolean;
+  discord_message_id?: string | null;
   created_by: string | null;
   created_at: string;
 }

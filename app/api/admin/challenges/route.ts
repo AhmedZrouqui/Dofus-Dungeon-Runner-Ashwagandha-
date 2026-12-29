@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { syncChallengeAnnouncement } from "@/lib/discord/announcement-sync";
 import { sendChallengeLaunchedWebhook } from "@/lib/discord/webhooks";
 import type { Dungeon, RankingMode, WeeklyChallenge } from "@/lib/domain/types";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
@@ -101,10 +102,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  void sendChallengeLaunchedWebhook(
+  const messageId = await sendChallengeLaunchedWebhook(
     created as WeeklyChallenge,
     dungeon as Dungeon,
   );
+
+  if (messageId) {
+    await adminSupabase
+      .from("weekly_challenges")
+      .update({ discord_message_id: messageId })
+      .eq("id", created.id);
+    (created as WeeklyChallenge).discord_message_id = messageId;
+  }
 
   return NextResponse.json({ challenge: created }, { status: 201 });
 }
@@ -167,6 +176,8 @@ export async function PATCH(request: NextRequest) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
+
+  void syncChallengeAnnouncement(updated.id);
 
   return NextResponse.json({ challenge: updated });
 }

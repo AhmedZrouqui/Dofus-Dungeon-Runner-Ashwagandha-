@@ -1,7 +1,9 @@
+import { getDofusClassName } from "@/lib/data/classes";
 import { DOFUS_CLASS_SLUGS, type DofusClassSlug, type Dungeon, type Profile, type Run, type WeeklyChallenge } from "@/lib/domain/types";
 import { rankChallengeRuns } from "@/lib/domain/ranking";
 import { formatDuration, parseDuration } from "@/lib/domain/time-parser";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import { syncChallengeAnnouncement } from "./announcement-sync";
 import { buildDiscordAvatarUrl } from "./guild";
 import { recordRunAndEvaluate, validateScreenshot } from "./run-service";
 
@@ -158,11 +160,17 @@ export async function handleJoinCommand(
     {
       challenge_id: active.challenge.id,
       profile_id: profile.id,
+      dofus_name: profile.dofus_name ?? profile.discord_nickname,
+      dofus_class: profile.dofus_class,
     },
     { onConflict: "challenge_id,profile_id" },
   );
 
   const displayName = profile.dofus_name || profile.discord_nickname;
+  void syncChallengeAnnouncement(active.challenge.id, {
+    name: displayName,
+    classNameFr: getDofusClassName(profile.dofus_class, "fr"),
+  });
   return {
     type: 4,
     data: {
