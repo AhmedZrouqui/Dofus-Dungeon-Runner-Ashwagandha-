@@ -1,0 +1,154 @@
+import Link from "next/link";
+import { Suspense } from "react";
+import { Crown, Trophy } from "lucide-react";
+import { ClassChip } from "@/components/ui/ClassChip";
+import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
+import { getSeasonLeaderboardData } from "@/lib/data/queries";
+import { getDictionary } from "@/lib/i18n/dictionaries";
+import { getServerLocale } from "@/lib/i18n/server";
+import { getCurrentAuthContext } from "@/lib/supabase/server";
+
+async function LeaderboardContent() {
+  const [{ profile }, data] = await Promise.all([
+    getCurrentAuthContext(),
+    getSeasonLeaderboardData(),
+  ]);
+  const locale = await getServerLocale(profile?.locale);
+  const dict = getDictionary(locale);
+
+  const medals = ["🥇", "🥈", "🥉"];
+
+  return (
+    <div className="space-y-8">
+      <div className="game-card p-6">
+        <h1 className="flex items-center gap-2.5 text-3xl font-bold text-white">
+          <Trophy className="h-8 w-8 text-[#f5b942]" />
+          {dict.leaderboard.title} — {dict.arena.seasonLabel} {data.season}
+        </h1>
+        <p className="mt-1 text-sm font-semibold text-[#c2b8d9]">
+          {dict.leaderboard.subtitle}
+        </p>
+      </div>
+
+      {data.standings.length === 0 ? (
+        <div className="game-card p-10 text-center font-bold text-[#c2b8d9]">
+          {dict.leaderboard.emptySeason}
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-4 md:grid-cols-3">
+            {data.standings.slice(0, 3).map((row, idx) => {
+              const name =
+                row.profile.dofus_name || row.profile.discord_nickname;
+              return (
+                <Link
+                  key={row.profile.id}
+                  href={`/players/${row.profile.id}`}
+                  className={`flex flex-col items-center rounded-3xl border-2 border-b-[6px] p-6 text-center transition hover:-translate-y-1 ${
+                    idx === 0
+                      ? "border-[#f5b942] border-b-[#b97d10] bg-gradient-to-b from-[#3d3019] to-[#1e1a2e]"
+                      : "border-[#3a3357] border-b-[#1a162a] bg-gradient-to-b from-[#25203a] to-[#1c182c]"
+                  }`}
+                >
+                  <span className="mb-3 text-3xl">{medals[idx]}</span>
+                  <PlayerAvatar
+                    name={name}
+                    avatarUrl={row.profile.discord_avatar_url}
+                    classSlug={row.profile.dofus_class}
+                    size={idx === 0 ? "lg" : "md"}
+                    crowned={idx === 0}
+                  />
+                  <h2 className="mt-3 font-display text-xl font-bold text-white">
+                    {name}
+                  </h2>
+                  <div className="mt-1">
+                    <ClassChip classSlug={row.profile.dofus_class} locale={locale} />
+                  </div>
+                  <p className="mt-3 font-mono text-2xl font-black text-[#f5b942] tabular-nums">
+                    {row.points} pts
+                  </p>
+                  <p className="mt-1 text-xs font-bold text-[#c2b8d9]">
+                    👑 {row.crowns} • 🏆 {row.wins} • 🗺️ {row.uniqueDungeons}
+                  </p>
+                </Link>
+              );
+            })}
+          </div>
+
+          <div className="game-card overflow-x-auto p-5 sm:p-6">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b-2 border-[#3a3357] text-xs font-extrabold uppercase tracking-wider text-[#9f95ba]">
+                  <th className="pb-3 pr-2">#</th>
+                  <th className="pb-3 pr-2">{dict.leaderboard.playerCol}</th>
+                  <th className="pb-3 pr-2 text-right">{dict.leaderboard.pointsCol}</th>
+                  <th className="pb-3 pr-2 text-right">{dict.leaderboard.winsCol}</th>
+                  <th className="pb-3 pr-2 text-right">{dict.leaderboard.podiumsCol}</th>
+                  <th className="pb-3 pr-2 text-right">{dict.leaderboard.crownsCol}</th>
+                  <th className="pb-3 text-right">{dict.leaderboard.uniqueCol}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#2c2645]">
+                {data.standings.map((row, idx) => {
+                  const name =
+                    row.profile.dofus_name || row.profile.discord_nickname;
+                  return (
+                    <tr key={row.profile.id} className="hover:bg-[#2a2442]/50">
+                      <td className="py-3 pr-2 font-display text-base font-bold text-[#f5b942]">
+                        {medals[idx] ?? idx + 1}
+                      </td>
+                      <td className="py-3 pr-2">
+                        <Link
+                          href={`/players/${row.profile.id}`}
+                          className="flex items-center gap-2.5 font-bold text-white hover:text-[#f5b942]"
+                        >
+                          <PlayerAvatar
+                            name={name}
+                            avatarUrl={row.profile.discord_avatar_url}
+                            classSlug={row.profile.dofus_class}
+                            size="sm"
+                          />
+                          <span>{name}</span>
+                          <ClassChip
+                            classSlug={row.profile.dofus_class}
+                            locale={locale}
+                          />
+                        </Link>
+                      </td>
+                      <td className="py-3 pr-2 text-right font-mono font-black text-[#f5b942] tabular-nums">
+                        {row.points}
+                      </td>
+                      <td className="py-3 pr-2 text-right font-mono font-bold text-[#2ed573] tabular-nums">
+                        {row.wins}
+                      </td>
+                      <td className="py-3 pr-2 text-right font-mono font-bold text-[#38bdf8] tabular-nums">
+                        {row.podiums}
+                      </td>
+                      <td className="py-3 pr-2 text-right font-mono font-bold text-[#ffe29e] tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <Crown className="h-3.5 w-3.5 fill-[#f5b942] text-[#f5b942]" />
+                          {row.crowns}
+                        </span>
+                      </td>
+                      <td className="py-3 text-right font-mono font-bold text-[#c2b8d9] tabular-nums">
+                        {row.uniqueDungeons}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function LeaderboardPage() {
+  return (
+    <Suspense fallback={<div className="game-card h-80 animate-pulse" />}>
+      <LeaderboardContent />
+    </Suspense>
+  );
+}

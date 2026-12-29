@@ -1,26 +1,182 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-tavern: #13111c;
+  --bg-surface: #1e1a2e;
+  --bg-surface-raised: #27223b;
+  --border-tavern: #3a3357;
+  --text-cream: #fff9ed;
+  --text-muted: #c2b8d9;
+  --accent-gold: #f5b942;
+  --accent-gold-dark: #b97d10;
+  --accent-emerald: #2ed573;
+  --accent-emerald-dark: #16944b;
+  --accent-sky: #38bdf8;
+  --accent-sky-dark: #0284c7;
+  --accent-crimson: #ff5c5c;
+  --accent-crimson-dark: #b92b2b;
+  --accent-discord: #5865f2;
+  --accent-discord-dark: #3b44ab;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-fredoka), system-ui, sans-serif;
+  --font-sans: var(--font-nunito), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), monospace;
+  --color-tavern: var(--bg-tavern);
+  --color-surface: var(--bg-surface);
+  --color-surface-raised: var(--bg-surface-raised);
+  --color-gold: var(--accent-gold);
+  --color-emerald-dofus: var(--accent-emerald);
+  --color-sky-dofus: var(--accent-sky);
+  --color-crimson-dofus: var(--accent-crimson);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  color-scheme: dark;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-tavern);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 15% -10%, rgba(245, 185, 66, 0.14), transparent 60%),
+    radial-gradient(ellipse 70% 45% at 90% 5%, rgba(46, 213, 115, 0.11), transparent 55%),
+    radial-gradient(ellipse 60% 40% at 50% 100%, rgba(88, 101, 242, 0.1), transparent 60%);
+  background-attachment: fixed;
+  color: var(--text-cream);
+  font-family: var(--font-sans);
+  min-height: 100vh;
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+}
+
+.game-card {
+  background: linear-gradient(180deg, #241f38 0%, #1c182c 100%);
+  border: 2px solid #3a3357;
+  border-bottom-width: 5px;
+  border-radius: 1.5rem;
+  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.55);
+}
+
+.game-card-gold {
+  background: linear-gradient(180deg, #2f2622 0%, #1f1a28 100%);
+  border: 2px solid #f5b942;
+  border-bottom-width: 5px;
+  border-bottom-color: #b97d10;
+  border-radius: 1.5rem;
+  box-shadow: 0 14px 36px -10px rgba(245, 185, 66, 0.25);
+}
+
+.game-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-family: var(--font-display);
+  font-weight: 600;
+  border-radius: 1rem;
+  border-width: 2px;
+  border-bottom-width: 4px;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 120ms ease,
+    border-bottom-width 120ms ease,
+    background-color 120ms ease;
+  cursor: pointer;
+}
+
+.game-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.game-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.game-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.game-btn-gold {
+  background-color: var(--accent-gold);
+  border-color: #ffd36e;
+  border-bottom-color: var(--accent-gold-dark);
+  color: #1d1504;
+}
+
+.game-btn-emerald {
+  background-color: var(--accent-emerald);
+  border-color: #67e89b;
+  border-bottom-color: var(--accent-emerald-dark);
+  color: #062111;
+}
+
+.game-btn-sky {
+  background-color: var(--accent-sky);
+  border-color: #7dd3fc;
+  border-bottom-color: var(--accent-sky-dark);
+  color: #041d2e;
+}
+
+.game-btn-crimson {
+  background-color: var(--accent-crimson);
+  border-color: #ff8f8f;
+  border-bottom-color: var(--accent-crimson-dark);
+  color: #2b0606;
+}
+
+.game-btn-discord {
+  background-color: var(--accent-discord);
+  border-color: #7c87ff;
+  border-bottom-color: var(--accent-discord-dark);
+  color: #ffffff;
+}
+
+.game-btn-ghost {
+  background-color: #26213a;
+  border-color: #463e68;
+  border-bottom-color: #1b162a;
+  color: var(--text-cream);
+}
+
+@keyframes float-crown {
+  0%, 100% {
+    transform: translateY(0) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(4deg);
+  }
+}
+
+.animate-float-crown {
+  animation: float-crown 2.6s ease-in-out infinite;
+}
+
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-pop-in {
+  animation: pop-in 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-6deg); }
+  75% { transform: rotate(6deg); }
+}
+
+.hover-wiggle:hover {
+  animation: wiggle 320ms ease-in-out;
 }

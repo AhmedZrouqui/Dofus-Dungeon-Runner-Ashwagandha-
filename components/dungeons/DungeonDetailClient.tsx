@@ -1,0 +1,212 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { ArrowLeft, Crown, Flame, ImageIcon } from "lucide-react";
+import type { HydratedRun } from "@/lib/data/queries";
+import { formatDuration } from "@/lib/domain/time-parser";
+import type { Dungeon, Locale, Profile, WeeklyChallenge } from "@/lib/domain/types";
+import { getDictionary, pickLocalized } from "@/lib/i18n/dictionaries";
+import { BossAvatar } from "@/components/ui/BossAvatar";
+import { ClassChip } from "@/components/ui/ClassChip";
+import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
+import { ScreenshotLightbox } from "@/components/ui/ScreenshotLightbox";
+import { SubmitRunModal } from "@/components/ui/SubmitRunModal";
+
+interface DungeonDetailClientProps {
+  dungeon: Dungeon;
+  crownRun: HydratedRun | null;
+  runs: HydratedRun[];
+  activeChallenge: WeeklyChallenge | null;
+  currentProfile: Profile | null;
+  locale: Locale;
+}
+
+export function DungeonDetailClient({
+  dungeon,
+  crownRun,
+  runs,
+  activeChallenge,
+  currentProfile,
+  locale,
+}: DungeonDetailClientProps) {
+  const dict = getDictionary(locale);
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<{ url: string; caption: string } | null>(
+    null,
+  );
+
+  const crownName =
+    crownRun?.profile?.dofus_name ||
+    crownRun?.profile?.discord_nickname ||
+    dict.common.unknownPlayer;
+
+  return (
+    <div className="space-y-6">
+      <Link
+        href="/dungeons"
+        className="game-btn game-btn-ghost px-3.5 py-1.5 text-sm"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        {dict.common.back}
+      </Link>
+
+      <section className="game-card-gold p-6 sm:p-8">
+        <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-5">
+            <BossAvatar
+              src={dungeon.boss_image_url}
+              alt={pickLocalized(locale, dungeon.boss_name_fr, dungeon.boss_name_en)}
+              sizeClass="h-28 w-28"
+            />
+            <div>
+              <div className="mb-1 flex flex-wrap gap-2">
+                <span className="rounded-full bg-[#38bdf8]/20 px-3 py-0.5 text-xs font-extrabold text-[#7dd3fc]">
+                  {dict.common.levelShort} {dungeon.level}
+                </span>
+                <span className="rounded-full bg-[#2a2442] px-3 py-0.5 text-xs font-bold text-[#d8cff0]">
+                  {pickLocalized(locale, dungeon.area_fr, dungeon.area_en)}
+                </span>
+              </div>
+              <h1 className="text-3xl font-bold text-white">
+                {pickLocalized(locale, dungeon.name_fr, dungeon.name_en)}
+              </h1>
+              <p className="mt-1 text-base font-bold text-[#f5b942]">
+                {dict.dungeons.bossLabel} :{" "}
+                {pickLocalized(locale, dungeon.boss_name_fr, dungeon.boss_name_en)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 sm:min-w-[220px]">
+            {crownRun ? (
+              <div className="rounded-2xl border-2 border-[#f5b942] bg-[#141120] p-3.5 text-center">
+                <p className="flex items-center justify-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#f5b942]">
+                  <Crown className="h-4 w-4 fill-[#f5b942]" />
+                  {dict.dungeons.crownHolder}
+                </p>
+                <p className="mt-1 font-display text-lg font-bold text-white">
+                  {crownName}
+                </p>
+                <p className="font-mono text-sm font-bold text-[#2ed573] tabular-nums">
+                  {formatDuration(crownRun.duration_seconds)} • {crownRun.turns}T
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-2xl border-2 border-dashed border-[#463e68] bg-[#141120] p-3.5 text-center text-sm font-bold text-[#c2b8d9]">
+                {dict.dungeons.noCrownYet}
+              </div>
+            )}
+
+            {currentProfile && (
+              <button
+                type="button"
+                onClick={() => setSubmitOpen(true)}
+                className="game-btn game-btn-gold w-full py-2.5 text-base"
+              >
+                <Flame className="h-4 w-4" />
+                {dict.dungeons.attemptCrownBtn}
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="game-card p-6">
+        <h2 className="mb-4 text-xl font-bold text-white">
+          📜 {dict.dungeons.recordHistoryTitle} ({runs.length})
+        </h2>
+        {runs.length === 0 ? (
+          <p className="rounded-2xl border-2 border-dashed border-[#3a3357] p-8 text-center font-bold text-[#c2b8d9]">
+            {dict.arena.emptyRuns}
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {runs.map((run, idx) => {
+              const name =
+                run.profile?.dofus_name ||
+                run.profile?.discord_nickname ||
+                dict.common.unknownPlayer;
+              return (
+                <div
+                  key={run.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#322b4d] bg-[#171426] p-3.5"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="w-7 text-center font-display text-lg font-bold text-[#f5b942]">
+                      {idx === 0 ? "👑" : `#${idx + 1}`}
+                    </span>
+                    <PlayerAvatar
+                      name={name}
+                      avatarUrl={run.profile?.discord_avatar_url}
+                      classSlug={run.dofus_class ?? run.profile?.dofus_class}
+                      size="sm"
+                    />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/players/${run.profile_id}`}
+                          className="font-display font-bold text-white hover:text-[#f5b942]"
+                        >
+                          {name}
+                        </Link>
+                        <ClassChip
+                          classSlug={run.dofus_class ?? run.profile?.dofus_class}
+                          locale={locale}
+                        />
+                      </div>
+                      {run.note && (
+                        <p className="mt-0.5 text-xs italic text-[#b6abc9]">
+                          « {run.note} »
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <div className="text-right font-mono text-sm font-bold tabular-nums">
+                      <div className="text-[#f5b942]">
+                        {formatDuration(run.duration_seconds)}
+                      </div>
+                      <div className="text-xs text-[#38bdf8]">
+                        {run.turns}T
+                        {run.score !== null ? ` • ${run.score} pts` : ""}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightbox({
+                          url: run.screenshotUrl,
+                          caption: `${name} — ${formatDuration(run.duration_seconds)} • ${run.turns}T`,
+                        })
+                      }
+                      className="game-btn game-btn-ghost px-3 py-1.5 text-xs"
+                    >
+                      <ImageIcon className="h-4 w-4 text-[#f5b942]" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <SubmitRunModal
+        open={submitOpen}
+        onClose={() => setSubmitOpen(false)}
+        dungeon={dungeon}
+        challenge={activeChallenge}
+        defaultClass={currentProfile?.dofus_class ?? null}
+        locale={locale}
+      />
+
+      <ScreenshotLightbox
+        imageUrl={lightbox?.url ?? null}
+        caption={lightbox?.caption}
+        onClose={() => setLightbox(null)}
+      />
+    </div>
+  );
+}
