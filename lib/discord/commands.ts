@@ -1,5 +1,10 @@
+import {
+  analyzeDofusScreenshot,
+  isGeminiConfigured,
+} from "@/lib/ai/gemini-screenshot";
 import { getDofusClassName } from "@/lib/data/classes";
 import { DOFUS_CLASS_SLUGS, type DofusClassSlug, type Dungeon, type Profile, type Run, type WeeklyChallenge } from "@/lib/domain/types";
+import type { ScreenshotVerification } from "@/lib/domain/screenshot-analysis";
 import { rankChallengeRuns } from "@/lib/domain/ranking";
 import { formatDuration, parseDuration } from "@/lib/domain/time-parser";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
@@ -295,17 +300,23 @@ export async function processDeferredSubmitCommand(
       return;
     }
 
-    const rawTime = String(getOpt("time") ?? "");
-    const durationSeconds = parseDuration(rawTime);
-    if (durationSeconds === null) {
+    const rawTimeOpt = getOpt("time");
+    const rawTime = typeof rawTimeOpt === "string" ? rawTimeOpt.trim() : "";
+    let durationSeconds = rawTime ? parseDuration(rawTime) : null;
+    if (rawTime && durationSeconds === null) {
       await reply({
         content: "❌ Format de temps invalide. Exemple valide : `04:12` ou `1:05:30`.",
       });
       return;
     }
 
-    const turns = Number(getOpt("turns"));
-    if (!Number.isInteger(turns) || turns < 1) {
+    const rawTurnsOpt = getOpt("turns");
+    const hasTurnsOpt =
+      rawTurnsOpt !== undefined &&
+      rawTurnsOpt !== null &&
+      String(rawTurnsOpt).trim() !== "";
+    let turns = hasTurnsOpt ? Number(rawTurnsOpt) : null;
+    if (hasTurnsOpt && (turns === null || !Number.isInteger(turns) || turns < 1)) {
       await reply({ content: "❌ Le nombre de tours doit être un entier ≥ 1." });
       return;
     }
@@ -343,6 +354,49 @@ export async function processDeferredSubmitCommand(
     }
 
     const imageBytes = new Uint8Array(await imgRes.arrayBuffer());
+
+    let aiAnalysis: ScreenshotVerification | null = null;
+    const needsAiExtraction = durationSeconds === null || turns === null;
+    if (needsAiExtraction) {
+      if (!isGeminiConfigured()) {
+        await reply({
+          content:
+            "❌ Précise les options `time` et `turns` (la détection IA n'est pas configurée).",
+        });
+        return;
+      }
+
+      try {
+        const aiResult = await analyzeDofusScreenshot({
+          imageBytes,
+          mimeType: preCheck.mimeType,
+          expectedDungeon: {
+            bossNameFr: active.dungeon.boss_name_fr,
+            bossNameEn: active.dungeon.boss_name_en,
+            dungeonNameFr: active.dungeon.name_fr,
+            dungeonNameEn: active.dungeon.name_en,
+          },
+        });
+        aiAnalysis = aiResult.analysis;
+        if (durationSeconds === null && aiAnalysis.durationSeconds !== null) {
+          durationSeconds = aiAnalysis.durationSeconds;
+        }
+        if (turns === null && aiAnalysis.turns !== null) {
+          turns = aiAnalysis.turns;
+        }
+      } catch (err) {
+        console.warn("Discord /submit AI extraction failed:", err);
+      }
+    }
+
+    if (durationSeconds === null || turns === null) {
+      await reply({
+        content:
+          "❌ Impossible de lire le temps ou les tours depuis la capture. Relance `/submit` en précisant `time` (ex: `04:12`) et `turns`.",
+      });
+      return;
+    }
+
     const profile = await upsertDiscordProfile(user, interaction.member?.nick);
 
     const result = await recordRunAndEvaluate({
@@ -361,6 +415,20 @@ export async function processDeferredSubmitCommand(
 
     const displayName = profile.dofus_name || profile.discord_nickname;
     const extras: string[] = [];
+    if (aiAnalysis) {
+      if (aiAnalysis.status === "verified") {
+        extras.push("✅ **Vérifié IA** (Solo • Boss confirmé)");
+      } else {
+        const flags: string[] = [];
+        if (aiAnalysis.warnings.includes("not_fight_screen")) flags.push("écran non reconnu");
+        if (aiAnalysis.warnings.includes("not_solo")) flags.push("combat non-solo");
+        if (aiAnalysis.warnings.includes("no_winner")) flags.push("aucun gagnant");
+        if (aiAnalysis.warnings.includes("wrong_boss")) flags.push("boss non confirmé");
+        if (flags.length > 0) {
+          extras.push(`⚠️ **Contrôle IA** : ${flags.join(" • ")}`);
+        }
+      }
+    }
     if (result.dethroned) extras.push("👑 **Couronne volée ! Tu passes #1 !**");
     if (result.brokeCrown) extras.push("🏆 **Nouveau record absolu sur ce donjon !**");
 

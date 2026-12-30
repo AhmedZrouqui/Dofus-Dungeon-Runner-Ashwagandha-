@@ -26,6 +26,7 @@ import type {
 import { getDictionary, pickLocalized } from "@/lib/i18n/dictionaries";
 import { JoinChallengeModal } from "@/components/arena/JoinChallengeModal";
 import { DestinyWheel } from "@/components/wheel/DestinyWheel";
+import { DiscordImportPanel } from "./DiscordImportPanel";
 
 interface AdminClientProps {
   dungeons: Dungeon[];
@@ -37,6 +38,7 @@ interface AdminClientProps {
   characterPresets: CharacterPreset[];
   locale: Locale;
   isDemoMode: boolean;
+  defaultImportChannelId: string;
 }
 
 function defaultEndsAtInput() {
@@ -55,6 +57,7 @@ export function AdminClient({
   characterPresets,
   locale,
   isDemoMode,
+  defaultImportChannelId,
 }: AdminClientProps) {
   const router = useRouter();
   const dict = getDictionary(locale);
@@ -650,6 +653,18 @@ export function AdminClient({
           </div>
         </div>
       </div>
+
+      <DiscordImportPanel
+        activeChallenge={activeChallenge}
+        activeDungeon={
+          activeChallenge
+            ? (dungeons.find((d) => d.id === activeChallenge.dungeon_id) ?? null)
+            : null
+        }
+        defaultChannelId={defaultImportChannelId}
+        locale={locale}
+        onImported={() => router.refresh()}
+      />
 
       {joinModalTarget && (
         <JoinChallengeModal

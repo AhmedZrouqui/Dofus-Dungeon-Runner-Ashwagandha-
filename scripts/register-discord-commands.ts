@@ -34,15 +34,15 @@ async function main() {
         },
         {
           name: "time",
-          description: "Temps du combat (ex: 04:12 ou 1:05:30)",
+          description: "Temps du combat ex: 04:12 (optionnel si détection IA activée)",
           type: 3, // STRING
-          required: true,
+          required: false,
         },
         {
           name: "turns",
-          description: "Nombre de tours",
+          description: "Nombre de tours (optionnel si détection IA activée)",
           type: 4, // INTEGER
-          required: true,
+          required: false,
           min_value: 1,
         },
         {

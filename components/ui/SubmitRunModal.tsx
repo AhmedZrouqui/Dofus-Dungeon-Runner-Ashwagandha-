@@ -2,13 +2,22 @@
 
 import confetti from "canvas-confetti";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
-import { Sparkles, Upload, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  RotateCcw,
+  Sparkles,
+  Upload,
+  X,
+} from "lucide-react";
 import {
   compressScreenshot,
   formatBytesCompact,
 } from "@/lib/client/compress-image";
 import { DOFUS_CLASSES } from "@/lib/data/classes";
+import type { ScreenshotVerification } from "@/lib/domain/screenshot-analysis";
 import { calculateRunScore, getScoreTier } from "@/lib/domain/score";
 import { parseDuration } from "@/lib/domain/time-parser";
 import type {
@@ -49,9 +58,18 @@ export function SubmitRunModal({
     savedPercent: number;
   } | null>(null);
   const [compressing, setCompressing] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysis, setAnalysis] = useState<ScreenshotVerification | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [aiFilledTime, setAiFilledTime] = useState(false);
+  const [aiFilledTurns, setAiFilledTurns] = useState(false);
+
+  const analyzeSeqRef = useRef(0);
+  const userEditedTimeRef = useRef(false);
+  const userEditedTurnsRef = useRef(false);
 
   const [time, setTime] = useState("");
-  const [turns, setTurns] = useState("6");
+  const [turns, setTurns] = useState("");
   const [dofusClass, setDofusClass] = useState<DofusClassSlug>(
     defaultClass ?? "iop",
   );
@@ -69,9 +87,70 @@ export function SubmitRunModal({
 
   if (!open) return null;
 
+  async function runScreenshotAnalysis(compressedFile: File) {
+    const seq = ++analyzeSeqRef.current;
+    setAnalyzing(true);
+    setAnalyzeError(null);
+
+    try {
+      const formData = new FormData();
+      formData.append("screenshot", compressedFile);
+      formData.append("dungeon_id", String(dungeon.id));
+      formData.append("expected_boss_fr", dungeon.boss_name_fr);
+      formData.append("expected_boss_en", dungeon.boss_name_en);
+
+      const res = await fetch("/api/runs/analyze", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (seq !== analyzeSeqRef.current) return;
+
+      const data = (await res.json()) as {
+        configured?: boolean;
+        analysis?: ScreenshotVerification | null;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        setAnalyzeError(data.error ?? dict.submitModal.aiUnavailable);
+        return;
+      }
+
+      if (!data.configured || !data.analysis) {
+        return;
+      }
+
+      setAnalysis(data.analysis);
+
+      if (data.analysis.duration && !userEditedTimeRef.current) {
+        setTime(data.analysis.duration);
+        setAiFilledTime(true);
+      }
+      if (data.analysis.turns !== null && !userEditedTurnsRef.current) {
+        setTurns(String(data.analysis.turns));
+        setAiFilledTurns(true);
+      }
+    } catch {
+      if (seq === analyzeSeqRef.current) {
+        setAnalyzeError(dict.submitModal.aiUnavailable);
+      }
+    } finally {
+      if (seq === analyzeSeqRef.current) {
+        setAnalyzing(false);
+      }
+    }
+  }
+
   async function handleFileChange(selected: File | null) {
     setError(null);
     setCompressionInfo(null);
+    setAnalysis(null);
+    setAnalyzeError(null);
+    setAiFilledTime(false);
+    setAiFilledTurns(false);
+    userEditedTimeRef.current = false;
+    userEditedTurnsRef.current = false;
     if (!selected) return;
     if (!ALLOWED_TYPES.includes(selected.type) || selected.size > MAX_RAW_BYTES) {
       setError(dict.submitModal.invalidFile);
@@ -90,6 +169,7 @@ export function SubmitRunModal({
           savedPercent: result.savedPercent,
         });
       }
+      void runScreenshotAnalysis(result.file);
     } catch {
       setError(dict.submitModal.invalidFile);
     } finally {
@@ -152,10 +232,19 @@ export function SubmitRunModal({
 
       router.refresh();
       setTimeout(() => {
+        analyzeSeqRef.current += 1;
+        userEditedTimeRef.current = false;
+        userEditedTurnsRef.current = false;
         setFile(null);
         setPreviewUrl(null);
         setCompressionInfo(null);
+        setAnalyzing(false);
+        setAnalysis(null);
+        setAnalyzeError(null);
+        setAiFilledTime(false);
+        setAiFilledTurns(false);
         setTime("");
+        setTurns("");
         setNote("");
         setSuccessMsg(null);
         onClose();
@@ -245,31 +334,177 @@ export function SubmitRunModal({
             )}
           </label>
 
+          {/* AI Scan status & verification banner */}
+          {analyzing && (
+            <div className="flex items-center gap-2.5 rounded-2xl border-2 border-[#a855f7]/60 bg-[#1e1535] px-4 py-3 text-sm font-bold text-[#e9d5ff]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#c084fc]" />
+              <span>{dict.submitModal.aiScanning}</span>
+            </div>
+          )}
+
+          {!analyzing && analysis && (
+            <div
+              className={`rounded-2xl border-2 p-3.5 text-xs ${
+                analysis.status === "verified"
+                  ? "border-[#2ed573]/70 bg-[#11261b]"
+                  : analysis.status === "not_fight_screen"
+                    ? "border-[#ff5c5c]/70 bg-[#2b141b]"
+                    : "border-[#f5b942]/70 bg-[#2b2112]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p
+                  className={`flex items-center gap-1.5 text-sm font-extrabold ${
+                    analysis.status === "verified"
+                      ? "text-[#8cf5b7]"
+                      : analysis.status === "not_fight_screen"
+                        ? "text-[#ffb0b0]"
+                        : "text-[#ffe29e]"
+                  }`}
+                >
+                  {analysis.status === "verified" ? (
+                    <CheckCircle2 className="h-4 w-4 text-[#2ed573]" />
+                  ) : (
+                    <AlertTriangle
+                      className={`h-4 w-4 ${
+                        analysis.status === "not_fight_screen"
+                          ? "text-[#ff5c5c]"
+                          : "text-[#f5b942]"
+                      }`}
+                    />
+                  )}
+                  {analysis.status === "verified"
+                    ? dict.submitModal.aiVerifiedTitle
+                    : dict.submitModal.aiWarningTitle}
+                </p>
+                {file && (
+                  <button
+                    type="button"
+                    onClick={() => void runScreenshotAnalysis(file)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] font-bold text-[#e5dcf7] transition hover:bg-white/10 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {dict.submitModal.aiRetryBtn}
+                  </button>
+                )}
+              </div>
+
+              {analysis.status === "verified" ? (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2 font-bold">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#2ed573]/50 bg-[#2ed573]/15 px-2.5 py-0.5 text-[#a7f3d0]">
+                    ✓ {dict.submitModal.aiSoloOk} :{" "}
+                    {analysis.winners[0]}
+                    {analysis.winnerLevel ? ` (${dict.common.levelShort} ${analysis.winnerLevel})` : ""}
+                  </span>
+                  {analysis.matchedBossName && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#2ed573]/50 bg-[#2ed573]/15 px-2.5 py-0.5 text-[#a7f3d0]">
+                      ✓ {dict.submitModal.aiBossOk} : {analysis.matchedBossName}
+                    </span>
+                  )}
+                  {(analysis.duration || analysis.turns !== null) && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#38bdf8]/40 bg-[#38bdf8]/15 px-2.5 py-0.5 font-mono text-[#bae6fd] tabular-nums">
+                      {analysis.duration ?? "—"} • {analysis.turns ?? "—"}
+                      {dict.common.turnShort}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-2 space-y-1.5 font-semibold text-[#f3e8ff]">
+                  {analysis.warnings.includes("not_fight_screen") && (
+                    <p>• {dict.submitModal.aiNotFightScreen}</p>
+                  )}
+                  {analysis.warnings.includes("no_winner") && (
+                    <p>• {dict.submitModal.aiNoWinner}</p>
+                  )}
+                  {analysis.warnings.includes("not_solo") && (
+                    <p>
+                      • {dict.submitModal.aiNotSolo} ({analysis.winners.length} :{" "}
+                      {analysis.winners.join(", ")})
+                    </p>
+                  )}
+                  {analysis.warnings.includes("wrong_boss") && (
+                    <p>
+                      • {dict.submitModal.aiWrongBoss} (
+                      {pickLocalized(locale, dungeon.boss_name_fr, dungeon.boss_name_en)})
+                      {analysis.losers.length > 0
+                        ? ` — ${analysis.losers.join(", ")}`
+                        : ""}
+                    </p>
+                  )}
+                  {(analysis.warnings.includes("missing_time") ||
+                    analysis.warnings.includes("missing_turns")) && (
+                    <p>• {dict.submitModal.aiMissingStats}</p>
+                  )}
+                  <p className="pt-0.5 text-[11px] italic text-[#c2b8d9]">
+                    {dict.submitModal.aiManualNote}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!analyzing && !analysis && analyzeError && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#463e68] bg-[#171426] px-3 py-2 text-xs font-semibold text-[#c2b8d9]">
+              <span>{analyzeError}</span>
+              {file && (
+                <button
+                  type="button"
+                  onClick={() => void runScreenshotAnalysis(file)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] font-bold text-[#e5dcf7] transition hover:bg-white/10 cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {dict.submitModal.aiRetryBtn}
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-bold text-[#e5dcf7]">
-                {dict.submitModal.timeLabel}
+              <label className="mb-1 flex flex-wrap items-center justify-between gap-1 text-xs font-bold text-[#e5dcf7]">
+                <span>{dict.submitModal.timeLabel}</span>
+                {aiFilledTime && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full border border-[#a855f7]/60 bg-[#a855f7]/20 px-1.5 py-0.5 text-[10px] font-extrabold text-[#e9d5ff]">
+                    <Sparkles className="h-2.5 w-2.5" />
+                    {dict.submitModal.aiAutoFilledBadge}
+                  </span>
+                )}
               </label>
               <input
                 type="text"
                 required
                 value={time}
-                onChange={(e) => setTime(e.target.value)}
+                onChange={(e) => {
+                  userEditedTimeRef.current = true;
+                  setAiFilledTime(false);
+                  setTime(e.target.value);
+                }}
                 placeholder={dict.submitModal.timePlaceholder}
                 className="w-full rounded-xl border-2 border-[#3a3357] bg-[#141120] px-3 py-2.5 font-mono text-sm font-bold text-white tabular-nums outline-none focus:border-[#f5b942]"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-bold text-[#e5dcf7]">
-                {dict.submitModal.turnsLabel}
+              <label className="mb-1 flex flex-wrap items-center justify-between gap-1 text-xs font-bold text-[#e5dcf7]">
+                <span>{dict.submitModal.turnsLabel}</span>
+                {aiFilledTurns && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full border border-[#a855f7]/60 bg-[#a855f7]/20 px-1.5 py-0.5 text-[10px] font-extrabold text-[#e9d5ff]">
+                    <Sparkles className="h-2.5 w-2.5" />
+                    {dict.submitModal.aiAutoFilledBadge}
+                  </span>
+                )}
               </label>
               <input
                 type="number"
                 required
                 min={1}
                 value={turns}
-                onChange={(e) => setTurns(e.target.value)}
+                onChange={(e) => {
+                  userEditedTurnsRef.current = true;
+                  setAiFilledTurns(false);
+                  setTurns(e.target.value);
+                }}
+                placeholder="12"
                 className="w-full rounded-xl border-2 border-[#3a3357] bg-[#141120] px-3 py-2.5 font-mono text-sm font-bold text-white tabular-nums outline-none focus:border-[#f5b942]"
               />
             </div>

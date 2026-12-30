@@ -107,6 +107,20 @@ export interface Dictionary {
     autoScoreTitle: string;
     autoScoreHint: string;
     compressedBadge: string;
+    aiScanning: string;
+    aiAutoFilledBadge: string;
+    aiVerifiedTitle: string;
+    aiWarningTitle: string;
+    aiNotFightScreen: string;
+    aiSoloOk: string;
+    aiNotSolo: string;
+    aiNoWinner: string;
+    aiBossOk: string;
+    aiWrongBoss: string;
+    aiMissingStats: string;
+    aiUnavailable: string;
+    aiRetryBtn: string;
+    aiManualNote: string;
   };
   onboarding: {
     title: string;

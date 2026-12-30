@@ -65,6 +65,7 @@ export interface RecordRunInput {
   source: RunSource;
   imageBytes: Uint8Array;
   imageMimeType: string;
+  awaitWebhooks?: boolean;
 }
 
 export interface RecordRunOutput {
@@ -196,7 +197,7 @@ export async function recordRunAndEvaluate(
               ? `🔄 Ancien record : ${previousLeaderRun.turns}T → Nouveau : **${run.turns}T**`
               : `🎯 Ancien record : ${previousLeaderRun.score ?? 0} pts → Nouveau : **${run.score ?? 0} pts**`;
 
-        void sendDethronedWebhook({
+        const dethronePromise = sendDethronedWebhook({
           challenge: input.challenge,
           dungeon: input.dungeon,
           newLeader: input.profile,
@@ -205,7 +206,14 @@ export async function recordRunAndEvaluate(
           turns: run.turns,
           score: run.score,
           deltaLabel,
+        }).catch((err) => {
+          console.warn("Dethroned webhook failed:", err);
         });
+        if (input.awaitWebhooks) {
+          await dethronePromise;
+        } else {
+          void dethronePromise;
+        }
       }
     }
   }
@@ -239,7 +247,7 @@ export async function recordRunAndEvaluate(
     totalPlayers = rankedAfter.length;
   }
 
-  void sendRunSubmittedWebhook({
+  const runWebhookPromise = sendRunSubmittedWebhook({
     run,
     profile: input.profile,
     dungeon: input.dungeon,
@@ -254,7 +262,14 @@ export async function recordRunAndEvaluate(
     brokeCrown,
     newBadges,
     screenshotUrl: getScreenshotPublicUrl(run.screenshot_path),
+  }).catch((err) => {
+    console.warn("Run submitted webhook failed:", err);
   });
+  if (input.awaitWebhooks) {
+    await runWebhookPromise;
+  } else {
+    void runWebhookPromise;
+  }
 
   return {
     run,

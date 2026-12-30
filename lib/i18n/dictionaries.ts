@@ -116,6 +116,23 @@ export const dictionaries: Record<Locale, Dictionary> = {
       autoScoreTitle: "Score automatique estimé",
       autoScoreHint: "Basé uniquement sur ton temps & tes tours (500 + 500 pts).",
       compressedBadge: "Optimisé WebP",
+      aiScanning: "Analyse IA de la capture...",
+      aiAutoFilledBadge: "Auto-rempli par IA",
+      aiVerifiedTitle: "Capture vérifiée par IA",
+      aiWarningTitle: "Vérification IA — à contrôler",
+      aiNotFightScreen:
+        "Cette image ne ressemble pas à un écran « Combat terminé » Dofus.",
+      aiSoloOk: "Victoire solo",
+      aiNotSolo: "Combat non-solo détecté",
+      aiNoWinner: "Aucun gagnant détecté (défaite ou capture illisible)",
+      aiBossOk: "Boss confirmé",
+      aiWrongBoss: "Boss attendu introuvable dans PERDANTS",
+      aiMissingStats: "Temps ou tours non détectés — complète manuellement.",
+      aiUnavailable:
+        "Analyse IA indisponible — remplis le temps et les tours manuellement.",
+      aiRetryBtn: "Ré-analyser",
+      aiManualNote:
+        "Tu peux toujours corriger les champs manuellement avant d'envoyer.",
     },
     onboarding: {
       title: "Bienvenue à la Taverne !",
@@ -374,6 +391,23 @@ export const dictionaries: Record<Locale, Dictionary> = {
       autoScoreTitle: "Estimated auto-score",
       autoScoreHint: "Computed purely from clear time & turns (500 + 500 pts).",
       compressedBadge: "WebP Optimized",
+      aiScanning: "AI scanning screenshot...",
+      aiAutoFilledBadge: "AI auto-filled",
+      aiVerifiedTitle: "Screenshot verified by AI",
+      aiWarningTitle: "AI check — please verify",
+      aiNotFightScreen:
+        "This image does not look like a Dofus 'Fight ended' screen.",
+      aiSoloOk: "Solo victory",
+      aiNotSolo: "Non-solo fight detected",
+      aiNoWinner: "No winner detected (defeat or unreadable screenshot)",
+      aiBossOk: "Boss confirmed",
+      aiWrongBoss: "Expected boss not found in LOSERS",
+      aiMissingStats: "Time or turns not detected — fill in manually.",
+      aiUnavailable:
+        "AI scan unavailable — fill in time and turns manually.",
+      aiRetryBtn: "Re-scan",
+      aiManualNote:
+        "You can still edit fields manually before submitting.",
     },
     onboarding: {
       title: "Welcome to the Tavern!",

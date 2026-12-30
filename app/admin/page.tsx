@@ -32,6 +32,7 @@ async function AdminContent() {
       characterPresets={data.characterPresets}
       locale={locale}
       isDemoMode={data.isDemoMode}
+      defaultImportChannelId={process.env.DISCORD_SUBMISSIONS_CHANNEL_ID?.trim() ?? ""}
     />
   );
 }
