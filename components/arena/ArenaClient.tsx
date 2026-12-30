@@ -3,13 +3,17 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowLeft,
   Clock,
   Crown,
   Flame,
+  History,
   ImageIcon,
+  Lock,
   MessageSquare,
+  RefreshCw,
   Sparkles,
-  Swords,
+  Trophy,
   Users,
   Zap,
 } from "lucide-react";
@@ -31,7 +35,8 @@ import { DifficultyChip } from "@/components/ui/DifficultyChip";
 import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
 import { ScreenshotLightbox } from "@/components/ui/ScreenshotLightbox";
 import { SubmitRunModal } from "@/components/ui/SubmitRunModal";
-import { JoinChallengeModal } from "./JoinChallengeModal";
+import { ClassChangeModal } from "./ClassChangeModal";
+import { SeasonSubscribeModal } from "./SeasonSubscribeModal";
 
 interface ArenaClientProps {
   data: ArenaData;
@@ -94,21 +99,31 @@ export function ArenaClient({
   const {
     selectedChallenge,
     dungeon,
-    challenges,
     ranked,
     profilesById,
-    participantEntries,
-    currentParticipant,
+    dungeonsById,
     characterPresets,
+    currentSeason,
+    selectedSeason,
+    isViewingArchivedSeason,
+    weekSummaries,
+    seasonRegistrations,
+    currentSeasonRegistration,
+    pendingClassChange,
+    catchupStatus,
+    streaksByProfileId,
   } = data;
 
-  const [joinOpen, setJoinOpen] = useState(() =>
+  const [subscribeOpen, setSubscribeOpen] = useState(() =>
     Boolean(
       autoOpenJoin &&
-        selectedChallenge?.status === "active" &&
-        currentProfile,
+        !isViewingArchivedSeason &&
+        currentProfile &&
+        !currentSeasonRegistration &&
+        catchupStatus.canSubscribe,
     ),
   );
+  const [classChangeOpen, setClassChangeOpen] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [feedRuns, setFeedRuns] = useState<HydratedRun[]>(data.feedRuns);
   const [lightbox, setLightbox] = useState<{ url: string; caption: string } | null>(
@@ -117,6 +132,16 @@ export function ArenaClient({
 
   const countdown = useCountdownParts(selectedChallenge?.ends_at);
   const finishOrder = useMemo(() => getFinishOrder(feedRuns), [feedRuns]);
+
+  const myStreak = currentProfile
+    ? streaksByProfileId[currentProfile.id] ?? {
+        completedWeeks: 0,
+        totalWeeks: weekSummaries.filter(
+          (w) => w.challenge.status === "closed" || w.challenge.status === "active",
+        ).length,
+        isPerfectStreak: false,
+      }
+    : null;
 
   async function toggleReaction(runId: string, emoji: ReactionEmoji) {
     if (!currentProfile) return;
@@ -152,28 +177,305 @@ export function ArenaClient({
     });
   }
 
+  const seasonHeaderCard = (
+    <section className="game-card space-y-4 p-5 sm:p-6">
+      {isViewingArchivedSeason && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#38bdf8]/50 bg-[#38bdf8]/10 px-3.5 py-2 text-xs font-bold text-[#bae6fd]">
+          <span className="inline-flex items-center gap-1.5">
+            <History className="h-4 w-4" />
+            {locale === "fr"
+              ? `Archive : ${selectedSeason.title_fr} (terminée)`
+              : `Archive: ${selectedSeason.title_en} (closed)`}
+          </span>
+          <Link href="/history" className="inline-flex items-center gap-1 underline hover:text-white">
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {locale === "fr" ? "Retour à l'Historique" : "Back to History"}
+          </Link>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="flex items-center gap-2 text-2xl font-bold text-white">
+              <Trophy className="h-6 w-6 text-[#f5b942]" />
+              {pickLocalized(
+                locale,
+                selectedSeason.title_fr,
+                selectedSeason.title_en,
+              )}
+            </h2>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider ${
+                selectedSeason.status === "active"
+                  ? "border-[#2ed573]/70 bg-[#2ed573]/15 text-[#9dffca]"
+                  : "border-[#94a3b8]/60 bg-[#94a3b8]/15 text-[#cbd5e1]"
+              }`}
+            >
+              {selectedSeason.status === "active"
+                ? locale === "fr"
+                  ? "En cours"
+                  : "Active"
+                : locale === "fr"
+                  ? "Clôturée"
+                  : "Closed"}
+            </span>
+            <span className="rounded-full border border-[#463e68] bg-[#141120] px-2.5 py-0.5 text-[11px] font-bold text-[#c2b8d9]">
+              <Users className="mr-1 inline h-3 w-3 text-[#38bdf8]" />
+              {seasonRegistrations.length}{" "}
+              {locale === "fr" ? "inscrits" : "subscribed"}
+            </span>
+          </div>
+          <p className="mt-1 text-xs font-semibold text-[#b6abc9]">
+            {locale === "fr"
+              ? "1 personnage verrouillé par saison • 1 changement de classe possible via demande admin."
+              : "1 locked character per season • 1 class change allowed via admin request."}
+          </p>
+        </div>
+
+        {/* Subscription / Locked Character CTA */}
+        {!isViewingArchivedSeason && currentProfile && (
+          <div className="flex flex-wrap items-center gap-2">
+            {currentSeasonRegistration ? (
+              <>
+                <div className="inline-flex items-center gap-2 rounded-full border-2 border-[#f5b942]/60 bg-[#141120] px-3 py-1.5 text-xs font-bold text-white">
+                  <Lock className="h-3.5 w-3.5 text-[#f5b942]" />
+                  <span>{currentSeasonRegistration.dofus_name}</span>
+                  <ClassChip
+                    classSlug={currentSeasonRegistration.dofus_class}
+                    locale={locale}
+                  />
+                </div>
+                {myStreak && myStreak.totalWeeks > 0 && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border-2 px-3 py-1.5 font-mono text-xs font-extrabold tabular-nums ${
+                      myStreak.isPerfectStreak
+                        ? "border-[#f5b942]/70 bg-[#f5b942]/20 text-[#ffe29e]"
+                        : "border-[#3a3357] bg-[#141120] text-[#c2b8d9]"
+                    }`}
+                  >
+                    🔥 {myStreak.completedWeeks}/{myStreak.totalWeeks}{" "}
+                    {locale === "fr" ? "sem." : "wk"}
+                  </span>
+                )}
+                {pendingClassChange ? (
+                  <span className="rounded-full border border-[#38bdf8]/60 bg-[#38bdf8]/15 px-3 py-1.5 text-xs font-extrabold text-[#bae6fd]">
+                    ⏳{" "}
+                    {locale === "fr"
+                      ? "Changement en attente"
+                      : "Change pending"}
+                  </span>
+                ) : currentSeasonRegistration.class_change_used ? (
+                  <span className="rounded-full border border-[#463e68] bg-[#141120] px-3 py-1.5 text-[11px] font-bold text-[#9f95ba]">
+                    {locale === "fr"
+                      ? "Changement utilisé (1/1)"
+                      : "Change used (1/1)"}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setClassChangeOpen(true)}
+                    className="game-btn game-btn-ghost px-3 py-1.5 text-xs text-[#ffe29e]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {locale === "fr"
+                      ? "Changer de classe (1/saison)"
+                      : "Change class (1/season)"}
+                  </button>
+                )}
+              </>
+            ) : catchupStatus.canSubscribe ? (
+              <button
+                type="button"
+                onClick={() => setSubscribeOpen(true)}
+                className="game-btn game-btn-emerald px-5 py-2.5 text-sm"
+              >
+                🏆{" "}
+                {locale === "fr"
+                  ? `S'inscrire à la Saison ${currentSeason.season}`
+                  : `Subscribe to Season ${currentSeason.season}`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="game-btn game-btn-ghost cursor-not-allowed px-4 py-2 text-xs opacity-70"
+              >
+                <Lock className="h-3.5 w-3.5 text-[#f5b942]" />
+                {locale === "fr"
+                  ? `Rattrapage requis (${catchupStatus.missingWeeks.length})`
+                  : `Catch-up required (${catchupStatus.missingWeeks.length})`}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Catch-up checklist for late joiners */}
+      {!isViewingArchivedSeason &&
+        currentProfile &&
+        !currentSeasonRegistration &&
+        !catchupStatus.canSubscribe && (
+          <div className="rounded-2xl border-2 border-[#f5b942]/60 bg-[#2b2112]/80 p-4">
+            <p className="text-sm font-extrabold text-[#ffe29e]">
+              🎯{" "}
+              {locale === "fr"
+                ? `Tu arrives en retard ! Valide ces donjons des semaines précédentes pour débloquer ton inscription à la Saison ${currentSeason.season} (0 pt de saison sur les semaines clôturées) :`
+                : `Joining late! Clear these past weeks' dungeons to unlock your Season ${currentSeason.season} registration (0 season pts for closed weeks):`}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {catchupStatus.missingWeeks.map((week) => {
+                const d = dungeonsById[week.dungeon_id];
+                if (!d) return null;
+                return (
+                  <Link
+                    key={week.id}
+                    href={`/dungeons/${d.slug}`}
+                    className="game-btn game-btn-gold px-3.5 py-2 text-xs"
+                  >
+                    Sem. {week.week_number} —{" "}
+                    {pickLocalized(locale, d.name_fr, d.name_en)} →
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+      {/* Weeks of the season timeline */}
+      {weekSummaries.length > 0 && (
+        <div className="space-y-2 border-t-2 border-[#3a3357]/70 pt-4">
+          <p className="text-xs font-extrabold uppercase tracking-wider text-[#9f95ba]">
+            {locale === "fr"
+              ? `Semaines de la ${selectedSeason.title_fr}`
+              : `Weeks of ${selectedSeason.title_en}`}
+          </p>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {weekSummaries.map((w) => {
+              const isSelected = selectedChallenge?.id === w.challenge.id;
+              const isWeekActive = w.challenge.status === "active";
+              const dName = w.dungeon
+                ? pickLocalized(locale, w.dungeon.name_fr, w.dungeon.name_en)
+                : w.challenge.title_fr;
+              return (
+                <Link
+                  key={w.challenge.id}
+                  href={`/?week=${w.challenge.id}`}
+                  className={`flex items-center gap-3 rounded-2xl border-2 p-2.5 transition ${
+                    isSelected
+                      ? "border-[#f5b942] bg-[#f5b942]/15 shadow-[0_0_18px_-6px_rgba(245,185,66,0.65)]"
+                      : isWeekActive
+                        ? "border-[#2ed573]/60 bg-[#12241a] hover:border-[#2ed573]"
+                        : "border-[#322b4d] bg-[#161324] hover:border-[#605689]"
+                  }`}
+                >
+                  <BossAvatar
+                    src={w.dungeon?.boss_image_url ?? null}
+                    alt={dName}
+                    sizeClass="h-11 w-11 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider">
+                      <span className="text-[#ffe29e]">
+                        Sem. {w.challenge.week_number}
+                      </span>
+                      {isWeekActive ? (
+                        <span className="rounded-full bg-[#2ed573]/25 px-1.5 py-0.5 text-[#9dffca]">
+                          ● LIVE
+                        </span>
+                      ) : (
+                        <span className="text-[#9f95ba]">
+                          {locale === "fr" ? "Finie" : "Done"}
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate font-display text-xs font-bold text-white">
+                      {dName}
+                    </p>
+                    <p className="truncate text-[10px] font-semibold text-[#b6abc9]">
+                      {w.winnerName
+                        ? `👑 ${w.winnerName} (${w.winnerScore} pts)`
+                        : `${w.playerCount} ${locale === "fr" ? "joueurs" : "players"}`}
+                    </p>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Season subscribed roster */}
+      {seasonRegistrations.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-t-2 border-[#3a3357]/70 pt-3">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#9f95ba]">
+            {locale === "fr" ? "Roster de la saison :" : "Season roster:"}
+          </span>
+          {seasonRegistrations.map((reg) => {
+            const st = streaksByProfileId[reg.profile_id];
+            return (
+              <Link
+                key={reg.profile_id}
+                href={`/players/${reg.profile_id}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#463e68] bg-[#191529] py-0.5 pl-1 pr-2 text-[11px] font-bold text-white transition hover:border-[#f5b942]"
+              >
+                <PlayerAvatar
+                  name={reg.dofus_name}
+                  avatarUrl={reg.profile.discord_avatar_url}
+                  classSlug={reg.dofus_class}
+                  size="sm"
+                />
+                <span>{reg.dofus_name}</span>
+                {reg.dofus_class && (
+                  <ClassChip classSlug={reg.dofus_class} locale={locale} />
+                )}
+                {st?.isPerfectStreak && st.totalWeeks > 1 && (
+                  <span title="Série parfaite">🔥</span>
+                )}
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+
   if (!selectedChallenge || !dungeon) {
     return (
-      <div className="game-card mx-auto max-w-2xl p-10 text-center">
-        <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-3xl border-2 border-[#f5b942] bg-[#f5b942]/15 text-4xl">
-          😴
-        </div>
-        <h1 className="text-3xl font-bold text-white">
-          {dict.arena.noActiveChallengeTitle}
-        </h1>
-        <p className="mt-2 text-base font-semibold text-[#c2b8d9]">
-          {dict.arena.noActiveChallengeDesc}
-        </p>
-        <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <Link href="/dungeons" className="game-btn game-btn-gold px-5 py-2.5">
-            {dict.arena.browseDungeons}
-          </Link>
-          {(currentProfile?.is_admin || data.isDemoMode) && (
-            <Link href="/admin" className="game-btn game-btn-emerald px-5 py-2.5">
-              {dict.arena.goToAdmin}
+      <div className="space-y-6">
+        {seasonHeaderCard}
+        <div className="game-card mx-auto max-w-2xl p-10 text-center">
+          <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-3xl border-2 border-[#f5b942] bg-[#f5b942]/15 text-4xl">
+            😴
+          </div>
+          <h1 className="text-3xl font-bold text-white">
+            {dict.arena.noActiveChallengeTitle}
+          </h1>
+          <p className="mt-2 text-base font-semibold text-[#c2b8d9]">
+            {dict.arena.noActiveChallengeDesc}
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link href="/dungeons" className="game-btn game-btn-gold px-5 py-2.5">
+              {dict.arena.browseDungeons}
             </Link>
-          )}
+            {(currentProfile?.is_admin || data.isDemoMode) && (
+              <Link href="/admin" className="game-btn game-btn-emerald px-5 py-2.5">
+                {dict.arena.goToAdmin}
+              </Link>
+            )}
+          </div>
         </div>
+        {currentProfile && (
+          <SeasonSubscribeModal
+            open={subscribeOpen}
+            onClose={() => setSubscribeOpen(false)}
+            seasonNumber={currentSeason.season}
+            presets={characterPresets}
+            initialName={currentProfile.dofus_name}
+            initialClass={currentProfile.dofus_class}
+            locale={locale}
+          />
+        )}
       </div>
     );
   }
@@ -195,29 +497,8 @@ export function ArenaClient({
 
   return (
     <div className="space-y-8">
-      {/* Week switcher */}
-      {challenges.length > 1 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-extrabold uppercase tracking-wider text-[#9f95ba]">
-            {dict.arena.weekSelector} :
-          </span>
-          {challenges.map((ch) => {
-            const active = ch.id === selectedChallenge.id;
-            return (
-              <Link
-                key={ch.id}
-                href={`/?week=${ch.id}`}
-                className={`game-btn px-3 py-1 text-xs ${
-                  active ? "game-btn-gold" : "game-btn-ghost"
-                }`}
-              >
-                S{ch.season} • Sem. {ch.week_number}
-                {ch.status === "active" ? " 🔥" : ""}
-              </Link>
-            );
-          })}
-        </div>
-      )}
+      {/* Season hub card (subscription + catch-up + weeks timeline) */}
+      {seasonHeaderCard}
 
       {/* Hero challenge card */}
       <section className="game-card-gold relative overflow-hidden p-6 sm:p-8">
@@ -331,17 +612,7 @@ export function ArenaClient({
             </div>
 
             {isActive && currentProfile && (
-              <div className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={() => setJoinOpen(true)}
-                  className={`game-btn w-full py-2.5 text-base ${
-                    data.isJoined ? "game-btn-emerald" : "game-btn-sky"
-                  }`}
-                >
-                  <Swords className="h-4 w-4" />
-                  {data.isJoined ? dict.arena.joinedBtn : dict.arena.joinBtn}
-                </button>
+              currentSeasonRegistration ? (
                 <button
                   type="button"
                   onClick={() => setSubmitOpen(true)}
@@ -350,52 +621,27 @@ export function ArenaClient({
                   <Flame className="h-4 w-4" />
                   {dict.arena.submitRunBtn}
                 </button>
-              </div>
+              ) : catchupStatus.canSubscribe ? (
+                <button
+                  type="button"
+                  onClick={() => setSubscribeOpen(true)}
+                  className="game-btn game-btn-emerald w-full py-2.5 text-sm"
+                >
+                  🏆{" "}
+                  {locale === "fr"
+                    ? `Inscris-toi (Saison ${currentSeason.season}) pour soumettre`
+                    : `Subscribe (Season ${currentSeason.season}) to submit`}
+                </button>
+              ) : (
+                <div className="rounded-xl border border-[#f5b942]/50 bg-[#2b2112]/80 px-3 py-2 text-center text-xs font-bold text-[#ffe29e]">
+                  🔒{" "}
+                  {locale === "fr"
+                    ? "Termine le rattrapage ci-dessus avant de soumettre !"
+                    : "Finish catch-up above before submitting!"}
+                </div>
+              )
             )}
           </div>
-        </div>
-
-        {/* Participants strip */}
-        <div className="mt-6 flex flex-wrap items-center gap-3 border-t-2 border-[#3a3357]/70 pt-4">
-          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#c2b8d9]">
-            <Users className="h-4 w-4 text-[#2ed573]" />
-            {dict.arena.participantsTitle} ({participantEntries.length}) :
-          </span>
-          {participantEntries.length === 0 ? (
-            <span className="text-xs font-semibold text-[#9f95ba]">
-              {dict.arena.noParticipants}
-            </span>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              {participantEntries.map((entry) => {
-                const displayName =
-                  entry.dofus_name ||
-                  entry.profile.dofus_name ||
-                  entry.profile.discord_nickname;
-                return (
-                  <Link
-                    key={entry.profile.id}
-                    href={`/players/${entry.profile.id}`}
-                    className="inline-flex items-center gap-2 rounded-full border border-[#463e68] bg-[#191529] py-0.5 pl-1 pr-2.5 text-xs font-bold text-white transition hover:border-[#f5b942]"
-                  >
-                    <PlayerAvatar
-                      name={displayName}
-                      avatarUrl={entry.profile.discord_avatar_url}
-                      classSlug={entry.dofus_class ?? entry.profile.dofus_class}
-                      size="sm"
-                    />
-                    <span>{displayName}</span>
-                    {(entry.dofus_class ?? entry.profile.dofus_class) && (
-                      <ClassChip
-                        classSlug={entry.dofus_class ?? entry.profile.dofus_class}
-                        locale={locale}
-                      />
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
-          )}
         </div>
       </section>
 
@@ -747,26 +993,35 @@ export function ArenaClient({
         </section>
       </div>
 
-      <JoinChallengeModal
-        open={joinOpen}
-        onClose={() => {
-          setJoinOpen(false);
-          if (typeof window !== "undefined") {
-            const u = new URL(window.location.href);
-            if (u.searchParams.has("join")) {
-              u.searchParams.delete("join");
-              window.history.replaceState({}, "", `${u.pathname}${u.search}`);
+      {currentProfile && (
+        <SeasonSubscribeModal
+          open={subscribeOpen}
+          onClose={() => {
+            setSubscribeOpen(false);
+            if (typeof window !== "undefined") {
+              const u = new URL(window.location.href);
+              if (u.searchParams.has("join")) {
+                u.searchParams.delete("join");
+                window.history.replaceState({}, "", `${u.pathname}${u.search}`);
+              }
             }
-          }
-        }}
-        challengeId={selectedChallenge.id}
-        challengeTitle={challengeTitle}
-        presets={characterPresets}
-        initialName={currentParticipant?.dofus_name ?? currentProfile?.dofus_name}
-        initialClass={currentParticipant?.dofus_class ?? currentProfile?.dofus_class}
-        isAlreadyJoined={data.isJoined}
-        locale={locale}
-      />
+          }}
+          seasonNumber={currentSeason.season}
+          presets={characterPresets}
+          initialName={currentProfile.dofus_name}
+          initialClass={currentProfile.dofus_class}
+          locale={locale}
+        />
+      )}
+
+      {currentSeasonRegistration && (
+        <ClassChangeModal
+          open={classChangeOpen}
+          onClose={() => setClassChangeOpen(false)}
+          registration={currentSeasonRegistration}
+          locale={locale}
+        />
+      )}
 
       <SubmitRunModal
         open={submitOpen}
@@ -774,7 +1029,17 @@ export function ArenaClient({
         dungeon={dungeon}
         challenge={isActive ? selectedChallenge : null}
         defaultClass={
-          currentParticipant?.dofus_class ?? currentProfile?.dofus_class ?? null
+          currentSeasonRegistration?.dofus_class ??
+          currentProfile?.dofus_class ??
+          null
+        }
+        lockedSeasonCharacter={
+          currentSeasonRegistration
+            ? {
+                dofus_name: currentSeasonRegistration.dofus_name,
+                dofus_class: currentSeasonRegistration.dofus_class,
+              }
+            : null
         }
         locale={locale}
       />

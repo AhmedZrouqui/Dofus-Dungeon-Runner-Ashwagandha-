@@ -411,6 +411,16 @@ export async function updateChallengeAnnouncementWebhook(input: {
   }
 }
 
+export interface ClassementStandingLine {
+  rank: number;
+  name: string;
+  classNameFr: string;
+  score: number;
+  durationSeconds: number;
+  turns: number;
+  isCurrentPlayer: boolean;
+}
+
 export async function sendRunSubmittedWebhook(input: {
   run: Run;
   profile: Profile;
@@ -423,6 +433,7 @@ export async function sendRunSubmittedWebhook(input: {
   brokeCrown: boolean;
   newBadges: BadgeAward[];
   screenshotUrl: string;
+  updatedStandings?: ClassementStandingLine[];
 }): Promise<void> {
   const scoreWebhookUrl = process.env.DISCORD_SCORE_WEBHOOK_URL;
   if (!scoreWebhookUrl?.trim()) return;
@@ -440,6 +451,7 @@ export async function sendRunSubmittedWebhook(input: {
     brokeCrown,
     newBadges,
     screenshotUrl,
+    updatedStandings,
   } = input;
 
   const playerName = profile.dofus_name || profile.discord_nickname;
@@ -505,28 +517,60 @@ export async function sendRunSubmittedWebhook(input: {
   const hasPublicImage =
     screenshotUrl.startsWith("http://") || screenshotUrl.startsWith("https://");
 
+  const embeds: Record<string, unknown>[] = [
+    {
+      title: `⚔️ ${playerName} a terminé ${dungeon.name_fr} !`,
+      description: descriptionParts.join("\n"),
+      color: dethroned
+        ? 0xf5b942
+        : scoreBreakdown.total >= 680
+          ? 0x38bdf8
+          : 0x2ed573,
+      thumbnail: dungeon.boss_image_url ? { url: dungeon.boss_image_url } : undefined,
+      image: hasPublicImage ? { url: screenshotUrl } : undefined,
+      fields,
+      footer: {
+        text: challenge
+          ? `Saison ${challenge.season} • Semaine ${challenge.week_number} • L'ordre d'arrivée ne change pas le score`
+          : `Tentative hors-saison • Passeport des Donjons`,
+      },
+      timestamp: run.created_at,
+    },
+  ];
+
+  if (challenge && updatedStandings && updatedStandings.length > 0) {
+    const medals = ["🥇", "🥈", "🥉"];
+    const podiumRows = updatedStandings.slice(0, 3).map((row) => {
+      const medal = medals[row.rank - 1] ?? `**#${row.rank}**`;
+      const marker = row.isCurrentPlayer ? " ⬅️" : "";
+      return `${medal} **${row.name}** *(${row.classNameFr})* — **${row.score} pts** • \`${formatDuration(row.durationSeconds)}\` • ${row.turns}T${marker}`;
+    });
+    const restRows = updatedStandings.slice(3, 20).map((row) => {
+      const marker = row.isCurrentPlayer ? " ⬅️" : "";
+      return `**#${row.rank}** **${row.name}** *(${row.classNameFr})* — **${row.score} pts** • \`${formatDuration(row.durationSeconds)}\` • ${row.turns}T${marker}`;
+    });
+
+    const boardSections = [
+      "**__Podium__**",
+      ...podiumRows,
+    ];
+    if (restRows.length > 0) {
+      boardSections.push("", "**__Classement__**", ...restRows);
+    }
+
+    embeds.push({
+      title: `🏆 Podium & Classement en direct — ${dungeon.name_fr}`,
+      description: boardSections.join("\n").slice(0, 4096),
+      color: 0xf5b942,
+      footer: {
+        text: `Saison ${challenge.season} • Semaine ${challenge.week_number} • ${updatedStandings.length} joueur(s) classé(s)`,
+      },
+    });
+  }
+
   await sendDiscordMessage({
     webhookUrl: scoreWebhookUrl,
-    embeds: [
-      {
-        title: `⚔️ ${playerName} a terminé ${dungeon.name_fr} !`,
-        description: descriptionParts.join("\n"),
-        color: dethroned
-          ? 0xf5b942
-          : scoreBreakdown.total >= 680
-            ? 0x38bdf8
-            : 0x2ed573,
-        thumbnail: dungeon.boss_image_url ? { url: dungeon.boss_image_url } : undefined,
-        image: hasPublicImage ? { url: screenshotUrl } : undefined,
-        fields,
-        footer: {
-          text: challenge
-            ? `Saison ${challenge.season} • Semaine ${challenge.week_number} • L'ordre d'arrivée ne change pas le score`
-            : `Tentative hors-saison • Passeport des Donjons`,
-        },
-        timestamp: run.created_at,
-      },
-    ],
+    embeds,
     buttons: [
       { label: "Classement de ce défi", url: eventBoardUrl, emoji: "📊" },
       { label: "Classement général", url: globalBoardUrl, emoji: "🏆" },
@@ -655,9 +699,9 @@ export async function sendWeekFinalClassementWebhook(input: {
     const tier = getScoreTier(score);
     const runStats = run
       ? ` — ${tier.emoji} **${score} pts** • \`${formatDuration(run.duration_seconds)}\` • ${run.turns}T`
-      : "";
-    const crownTag = r.broke_crown ? " 👑+3" : "";
-    return `${prefix} **${name}** *(${classNameFr})*${runStats} → **+${r.points} pts saison**${crownTag}`;
+      : ` — **${r.points} pts**`;
+    const crownTag = r.broke_crown ? " 👑 Record absolu" : "";
+    return `${prefix} **${name}** *(${classNameFr})*${runStats}${crownTag}`;
   });
 
   const fields: Array<{ name: string; value: string; inline: boolean }> = [];

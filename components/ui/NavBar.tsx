@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Compass, LogOut, ShieldCheck, Swords, Trophy, UserCog } from "lucide-react";
+import { Compass, History, LogOut, ShieldCheck, Swords, Trophy, UserCog } from "lucide-react";
 import type { Locale, Profile } from "@/lib/domain/types";
 import { getDictionary } from "@/lib/i18n/dictionaries";
 import { LocaleToggle } from "./LocaleToggle";
@@ -27,6 +27,7 @@ export function NavBar({ locale, profile, isDemoMode }: NavBarProps) {
     { href: "/", label: dict.nav.arena, icon: Swords },
     { href: "/dungeons", label: dict.nav.dungeons, icon: Compass },
     { href: "/leaderboard", label: dict.nav.leaderboard, icon: Trophy },
+    { href: "/history", label: dict.nav.history, icon: History },
     ...(profile?.is_admin || isDemoMode
       ? [{ href: "/admin", label: dict.nav.admin, icon: ShieldCheck }]
       : []),

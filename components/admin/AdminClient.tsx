@@ -5,14 +5,17 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   BellRing,
+  Check,
   Flag,
   HardDrive,
+  RefreshCw,
   Rocket,
   ShieldAlert,
   Swords,
   Trash2,
+  X,
 } from "lucide-react";
-import type { HydratedRun } from "@/lib/data/queries";
+import type { HydratedClassChangeRequest, HydratedRun } from "@/lib/data/queries";
 import { getNextMonday2359Utc } from "@/lib/domain/progression";
 import { formatDuration } from "@/lib/domain/time-parser";
 import type {
@@ -21,10 +24,12 @@ import type {
   Locale,
   Profile,
   RankingMode,
+  Season,
   WeeklyChallenge,
 } from "@/lib/domain/types";
 import { getDictionary, pickLocalized } from "@/lib/i18n/dictionaries";
 import { JoinChallengeModal } from "@/components/arena/JoinChallengeModal";
+import { ClassChip } from "@/components/ui/ClassChip";
 import { DestinyWheel } from "@/components/wheel/DestinyWheel";
 import { DiscordImportPanel } from "./DiscordImportPanel";
 
@@ -39,6 +44,8 @@ interface AdminClientProps {
   locale: Locale;
   isDemoMode: boolean;
   defaultImportChannelId: string;
+  currentSeason: Season;
+  pendingClassChangeRequests: HydratedClassChangeRequest[];
 }
 
 function defaultEndsAtInput() {
@@ -58,6 +65,8 @@ export function AdminClient({
   locale,
   isDemoMode,
   defaultImportChannelId,
+  currentSeason,
+  pendingClassChangeRequests,
 }: AdminClientProps) {
   const router = useRouter();
   const dict = getDictionary(locale);
@@ -313,6 +322,71 @@ export function AdminClient({
     const res = await fetch(`/api/runs/${runId}`, { method: "DELETE" });
     if (res.ok) {
       router.refresh();
+    }
+  }
+
+  async function handleClassChangeAction(id: string, action: "approve" | "reject") {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/admin/class-change/${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setFeedback({ type: "err", text: data.error ?? "Erreur" });
+        return;
+      }
+      setFeedback({
+        type: "ok",
+        text:
+          action === "approve"
+            ? locale === "fr"
+              ? "Changement de classe approuvé (1/1 utilisé pour cette saison)."
+              : "Class change approved (1/1 used for this season)."
+            : locale === "fr"
+              ? "Demande refusée."
+              : "Request rejected.",
+      });
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCloseSeason() {
+    const msg =
+      locale === "fr"
+        ? `Clôturer définitivement la Saison ${currentSeason.season} (elle passera dans Historique) et ouvrir la Saison ${currentSeason.season + 1} ?`
+        : `Permanently close Season ${currentSeason.season} (moves to History) and open Season ${currentSeason.season + 1}?`;
+    if (!window.confirm(msg)) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/seasons/close", { method: "POST" });
+      const data = (await res.json()) as { error?: string; closedSeason?: number };
+      if (!res.ok) {
+        setFeedback({ type: "err", text: data.error ?? "Erreur" });
+        return;
+      }
+      void confetti({
+        particleCount: 180,
+        spread: 110,
+        origin: { y: 0.5 },
+        colors: ["#f5b942", "#2ed573", "#38bdf8", "#ff5c5c", "#ffffff"],
+      });
+      setFeedback({
+        type: "ok",
+        text:
+          locale === "fr"
+            ? `Saison ${data.closedSeason} clôturée et archivée dans Historique ! Saison ${(data.closedSeason ?? currentSeason.season) + 1} ouverte.`
+            : `Season ${data.closedSeason} closed and moved to History! Season ${(data.closedSeason ?? currentSeason.season) + 1} is now open.`,
+      });
+      router.refresh();
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -665,6 +739,102 @@ export function AdminClient({
         locale={locale}
         onImported={() => router.refresh()}
       />
+
+      {/* Pending 1x/season class-change requests + Close Season */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="game-card space-y-4 p-6">
+          <h2 className="flex items-center gap-2 text-xl font-bold text-white">
+            <RefreshCw className="h-5 w-5 text-[#38bdf8]" />
+            {locale === "fr"
+              ? `Demandes de changement de classe (${pendingClassChangeRequests.length})`
+              : `Class change requests (${pendingClassChangeRequests.length})`}
+          </h2>
+          {pendingClassChangeRequests.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[#3a3357] p-4 text-center text-xs font-bold text-[#9f95ba]">
+              {locale === "fr"
+                ? "Aucune demande en attente."
+                : "No pending requests."}
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {pendingClassChangeRequests.map((req) => {
+                const playerLabel =
+                  req.profile?.dofus_name ||
+                  req.profile?.discord_nickname ||
+                  "Aventurier";
+                return (
+                  <div
+                    key={req.id}
+                    className="space-y-2 rounded-2xl border-2 border-[#3a3357] bg-[#161324] p-3.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-display text-sm font-bold text-white">
+                        {playerLabel} (S{req.season})
+                      </span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleClassChangeAction(req.id, "approve")}
+                          className="game-btn game-btn-emerald px-3 py-1 text-xs"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {locale === "fr" ? "Approuver" : "Approve"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleClassChangeAction(req.id, "reject")}
+                          className="game-btn game-btn-crimson px-3 py-1 text-xs"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          {locale === "fr" ? "Refuser" : "Reject"}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-bold text-[#c2b8d9]">
+                      <span>{req.from_name ?? "—"}</span>
+                      <ClassChip classSlug={req.from_class} locale={locale} />
+                      <span>→</span>
+                      <span className="text-white">{req.to_name}</span>
+                      <ClassChip classSlug={req.to_class} locale={locale} />
+                    </div>
+                    {req.reason && (
+                      <p className="italic text-[#b6abc9]">« {req.reason} »</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <section className="game-card flex flex-col justify-between gap-4 border-[#f5b942]/60 p-6">
+          <div>
+            <h2 className="flex items-center gap-2 text-xl font-bold text-white">
+              <Flag className="h-5 w-5 text-[#f5b942]" />
+              {locale === "fr"
+                ? `Clôturer la ${currentSeason.title_fr}`
+                : `Close ${currentSeason.title_en}`}
+            </h2>
+            <p className="mt-2 text-sm font-semibold text-[#c2b8d9]">
+              {locale === "fr"
+                ? `Clôture la semaine active s'il y en a une, archive la Saison ${currentSeason.season} dans la page Historique, et ouvre la Saison ${currentSeason.season + 1}.`
+                : `Closes the active week if any, archives Season ${currentSeason.season} into History, and opens Season ${currentSeason.season + 1}.`}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleCloseSeason()}
+            className="game-btn game-btn-crimson w-full py-3 text-sm"
+          >
+            {locale === "fr"
+              ? `Clôturer la Saison ${currentSeason.season} & ouvrir la Saison ${currentSeason.season + 1}`
+              : `Close Season ${currentSeason.season} & open Season ${currentSeason.season + 1}`}
+          </button>
+        </section>
+      </div>
 
       {joinModalTarget && (
         <JoinChallengeModal

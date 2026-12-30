@@ -1,5 +1,14 @@
-import { computeWeeklyResults } from "@/lib/domain/points";
-import { findDungeonCrown, rankChallengeRuns } from "@/lib/domain/ranking";
+import {
+  findDungeonCrown,
+  getEffectiveScore,
+  rankChallengeRuns,
+} from "@/lib/domain/ranking";
+import {
+  computeSeasonStreaks,
+  getSeasonCatchupStatus,
+  type SeasonCatchupStatus,
+  type SeasonStreakInfo,
+} from "@/lib/domain/seasons";
 import type {
   BadgeKey,
   ChallengeParticipantEntry,
@@ -10,20 +19,24 @@ import type {
   RankedEntry,
   ReactionEmoji,
   Run,
+  Season,
+  SeasonClassChangeRequest,
+  SeasonRegistration,
   WeeklyChallenge,
-  WeeklyResultDraft,
 } from "@/lib/domain/types";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getScreenshotPublicUrl, isSupabaseConfigured } from "@/lib/supabase/env";
 import {
   DEMO_BADGES,
   DEMO_CHALLENGES,
+  DEMO_CLASS_CHANGE_REQUESTS,
   DEMO_DUNGEONS,
   DEMO_PARTICIPANTS,
   DEMO_PROFILES,
   DEMO_REACTIONS,
   DEMO_RUNS,
-  DEMO_WEEKLY_RESULTS,
+  DEMO_SEASON_REGISTRATIONS,
+  DEMO_SEASONS,
 } from "./demo";
 
 export interface ReactionSummary {
@@ -37,6 +50,18 @@ export interface HydratedRun extends Run {
   dungeon: Dungeon | null;
   screenshotUrl: string;
   reactions: ReactionSummary[];
+}
+
+export interface SeasonWeekSummary {
+  challenge: WeeklyChallenge;
+  dungeon: Dungeon | null;
+  winnerName: string | null;
+  winnerScore: number | null;
+  playerCount: number;
+}
+
+export interface SeasonRegistrationEntry extends SeasonRegistration {
+  profile: Profile;
 }
 
 export interface ArenaData {
@@ -53,6 +78,47 @@ export interface ArenaData {
   profilesById: Record<string, Profile>;
   feedRuns: HydratedRun[];
   dungeonsById: Record<number, Dungeon>;
+  currentSeason: Season;
+  selectedSeason: Season;
+  isViewingArchivedSeason: boolean;
+  seasonChallenges: WeeklyChallenge[];
+  weekSummaries: SeasonWeekSummary[];
+  seasonRegistrations: SeasonRegistrationEntry[];
+  currentSeasonRegistration: SeasonRegistration | null;
+  pendingClassChange: SeasonClassChangeRequest | null;
+  catchupStatus: SeasonCatchupStatus;
+  streaksByProfileId: Record<string, SeasonStreakInfo>;
+}
+
+function makeDefaultSeason(seasonNumber = 1): Season {
+  const now = new Date().toISOString();
+  return {
+    season: seasonNumber,
+    title_fr: `Saison ${seasonNumber}`,
+    title_en: `Season ${seasonNumber}`,
+    status: "active",
+    started_at: now,
+    ended_at: null,
+    created_at: now,
+  };
+}
+
+function resolveActiveSeason(
+  seasons: Season[],
+  challenges: WeeklyChallenge[],
+): Season {
+  const active = seasons.find((s) => s.status === "active");
+  if (active) return active;
+  const maxChallengeSeason = challenges.reduce(
+    (max, ch) => Math.max(max, ch.season),
+    0,
+  );
+  if (maxChallengeSeason > 0) {
+    const match = seasons.find((s) => s.season === maxChallengeSeason);
+    if (match) return match;
+    return makeDefaultSeason(maxChallengeSeason);
+  }
+  return seasons[0] ?? makeDefaultSeason(1);
 }
 
 function buildPresets(
@@ -83,7 +149,10 @@ export async function getUserCharacterPresets(
     const pastRuns = DEMO_RUNS.filter((r) => r.profile_id === profile.id);
     return buildPresets([
       ...pastParts,
-      ...pastRuns.map((r) => ({ dofus_name: profile.dofus_name, dofus_class: r.dofus_class })),
+      ...pastRuns.map((r) => ({
+        dofus_name: profile.dofus_name,
+        dofus_class: r.dofus_class,
+      })),
       { dofus_name: profile.dofus_name, dofus_class: profile.dofus_class },
     ]);
   }
@@ -152,154 +221,297 @@ function indexDungeons(dungeons: Dungeon[]): Record<number, Dungeon> {
   return Object.fromEntries(dungeons.map((d) => [d.id, d]));
 }
 
+function buildWeekSummaries(
+  seasonChallenges: WeeklyChallenge[],
+  allRuns: Run[],
+  dungeonsById: Record<number, Dungeon>,
+  profilesById: Record<string, Profile>,
+  regByProfileId: Map<string, SeasonRegistration>,
+): SeasonWeekSummary[] {
+  return seasonChallenges
+    .slice()
+    .sort((a, b) => a.week_number - b.week_number)
+    .map((ch) => {
+      const chRuns = allRuns.filter((r) => r.challenge_id === ch.id);
+      const ranked = rankChallengeRuns(chRuns, ch.ranking_mode);
+      const winner = ranked[0] ?? null;
+      const winnerProfile = winner ? profilesById[winner.profileId] : null;
+      const winnerReg = winner ? regByProfileId.get(winner.profileId) : null;
+      const winnerName = winner
+        ? winnerReg?.dofus_name ||
+          winnerProfile?.dofus_name ||
+          winnerProfile?.discord_nickname ||
+          null
+        : null;
+      return {
+        challenge: ch,
+        dungeon: dungeonsById[ch.dungeon_id] ?? null,
+        winnerName,
+        winnerScore: winner ? getEffectiveScore(winner.bestRun) : null,
+        playerCount: ranked.length,
+      };
+    });
+}
+
+async function safeLoadSeasonTables(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+): Promise<{
+  seasons: Season[];
+  registrations: SeasonRegistration[];
+  classChangeRequests: SeasonClassChangeRequest[];
+}> {
+  const [seasonsRes, regsRes, reqsRes] = await Promise.all([
+    supabase
+      .from("seasons")
+      .select("*")
+      .order("season", { ascending: false })
+      .then((r) => r, () => ({ data: null, error: true })),
+    supabase
+      .from("season_registrations")
+      .select("*")
+      .order("joined_at", { ascending: true })
+      .then((r) => r, () => ({ data: null, error: true })),
+    supabase
+      .from("season_class_change_requests")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .then((r) => r, () => ({ data: null, error: true })),
+  ]);
+
+  return {
+    seasons: (seasonsRes.data as Season[] | null) ?? [],
+    registrations: (regsRes.data as SeasonRegistration[] | null) ?? [],
+    classChangeRequests:
+      (reqsRes.data as SeasonClassChangeRequest[] | null) ?? [],
+  };
+}
+
 export async function getArenaData(
   weekId?: string,
   currentProfileId: string | null = null,
 ): Promise<ArenaData> {
+  let isDemoMode = false;
+  let challenges: WeeklyChallenge[];
+  let profiles: Profile[];
+  let dungeons: Dungeon[];
+  let allRuns: Run[];
+  let seasons: Season[];
+  let allRegistrations: SeasonRegistration[];
+  let allClassChanges: SeasonClassChangeRequest[];
+  let rawPartRows: Array<{
+    challenge_id: string;
+    profile_id: string;
+    dofus_name: string | null;
+    dofus_class: string | null;
+  }> = [];
+  let reactions: Array<{
+    run_id: string;
+    profile_id: string;
+    emoji: ReactionEmoji;
+  }> = [];
+
   if (!isSupabaseConfigured()) {
-    const challenges = [...DEMO_CHALLENGES].sort(
-      (a, b) => Date.parse(b.starts_at) - Date.parse(a.starts_at),
+    isDemoMode = true;
+    challenges = [...DEMO_CHALLENGES].sort(
+      (a, b) => b.season - a.season || b.week_number - a.week_number,
     );
-    const selectedChallenge =
-      (weekId ? challenges.find((c) => c.id === weekId) : null) ??
-      challenges.find((c) => c.status === "active") ??
-      challenges[0] ??
-      null;
-    const profilesById = indexProfiles(DEMO_PROFILES);
-    const dungeonsById = indexDungeons(DEMO_DUNGEONS);
-    const dungeon = selectedChallenge
-      ? dungeonsById[selectedChallenge.dungeon_id] ?? null
-      : null;
+    profiles = DEMO_PROFILES;
+    dungeons = DEMO_DUNGEONS;
+    allRuns = DEMO_RUNS;
+    seasons = DEMO_SEASONS;
+    allRegistrations = DEMO_SEASON_REGISTRATIONS;
+    allClassChanges = DEMO_CLASS_CHANGE_REQUESTS;
+    rawPartRows = DEMO_PARTICIPANTS;
+    reactions = DEMO_REACTIONS;
+  } else {
+    const supabase = await createServerSupabaseClient();
+    const [challengesRes, profilesRes, dungeonsRes, runsRes, seasonTables] =
+      await Promise.all([
+        supabase
+          .from("weekly_challenges")
+          .select("*")
+          .order("season", { ascending: false })
+          .order("week_number", { ascending: false }),
+        supabase.from("profiles").select("*"),
+        supabase.from("dungeons").select("*"),
+        supabase
+          .from("runs")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        safeLoadSeasonTables(supabase),
+      ]);
 
-    const rawParts = selectedChallenge
-      ? DEMO_PARTICIPANTS.filter((p) => p.challenge_id === selectedChallenge.id)
-      : [];
-    const participantEntries: ChallengeParticipantEntry[] = rawParts
-      .map((entry) => {
-        const profile = profilesById[entry.profile_id];
-        if (!profile) return null;
-        return {
-          profile,
-          dofus_name: entry.dofus_name ?? profile.dofus_name,
-          dofus_class: entry.dofus_class ?? profile.dofus_class,
-        };
-      })
-      .filter((x): x is ChallengeParticipantEntry => x !== null);
-    const participants = participantEntries.map((e) => e.profile);
-    const currentParticipant = currentProfileId
-      ? participantEntries.find((e) => e.profile.id === currentProfileId) ?? null
-      : null;
-    const characterPresets = await getUserCharacterPresets(
-      currentProfileId ? profilesById[currentProfileId] ?? null : null,
-    );
-
-    const challengeRuns = selectedChallenge
-      ? DEMO_RUNS.filter((r) => r.challenge_id === selectedChallenge.id).sort(
-          (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
-        )
-      : [];
-
-    const ranked = selectedChallenge
-      ? rankChallengeRuns(challengeRuns, selectedChallenge.ranking_mode)
-      : [];
-
-    const feedRuns: HydratedRun[] = challengeRuns.map((run) => ({
-      ...run,
-      profile: profilesById[run.profile_id] ?? null,
-      dungeon: dungeonsById[run.dungeon_id] ?? null,
-      screenshotUrl: getScreenshotPublicUrl(run.screenshot_path),
-      reactions: summarizeReactions(run.id, DEMO_REACTIONS, currentProfileId),
-    }));
-
-    return {
-      isDemoMode: true,
-      challenges,
-      selectedChallenge,
-      dungeon,
-      participants,
-      participantEntries,
-      currentParticipant,
-      characterPresets,
-      isJoined: Boolean(currentParticipant),
-      ranked,
-      profilesById,
-      feedRuns,
-      dungeonsById,
-    };
+    challenges = (challengesRes.data as WeeklyChallenge[] | null) ?? [];
+    profiles = (profilesRes.data as Profile[] | null) ?? [];
+    dungeons = (dungeonsRes.data as Dungeon[] | null) ?? [];
+    allRuns = (runsRes.data as Run[] | null) ?? [];
+    seasons = seasonTables.seasons;
+    allRegistrations = seasonTables.registrations;
+    allClassChanges = seasonTables.classChangeRequests;
   }
 
-  const supabase = await createServerSupabaseClient();
-
-  const [challengesRes, profilesRes, dungeonsRes] = await Promise.all([
-    supabase
-      .from("weekly_challenges")
-      .select("*")
-      .order("season", { ascending: false })
-      .order("week_number", { ascending: false }),
-    supabase.from("profiles").select("*"),
-    supabase.from("dungeons").select("*"),
-  ]);
-
-  const challenges = (challengesRes.data as WeeklyChallenge[] | null) ?? [];
-  const profiles = (profilesRes.data as Profile[] | null) ?? [];
-  const dungeons = (dungeonsRes.data as Dungeon[] | null) ?? [];
   const profilesById = indexProfiles(profiles);
   const dungeonsById = indexDungeons(dungeons);
+  const currentSeason = resolveActiveSeason(seasons, challenges);
 
+  // Pick selected challenge: explicit ?week= param, otherwise active week of current season, otherwise latest week of current season
+  const currentSeasonChallengesAll = challenges.filter(
+    (c) => c.season === currentSeason.season,
+  );
   const selectedChallenge =
     (weekId ? challenges.find((c) => c.id === weekId) : null) ??
+    currentSeasonChallengesAll.find((c) => c.status === "active") ??
+    currentSeasonChallengesAll[0] ??
     challenges.find((c) => c.status === "active") ??
     challenges[0] ??
     null;
 
+  const selectedSeasonNumber =
+    selectedChallenge?.season ?? currentSeason.season;
+  const selectedSeason =
+    seasons.find((s) => s.season === selectedSeasonNumber) ??
+    (selectedSeasonNumber === currentSeason.season
+      ? currentSeason
+      : makeDefaultSeason(selectedSeasonNumber));
+  const isViewingArchivedSeason =
+    selectedSeason.season !== currentSeason.season &&
+    selectedSeason.status === "closed";
+
+  const seasonChallenges = challenges
+    .filter((c) => c.season === selectedSeason.season)
+    .sort((a, b) => a.week_number - b.week_number);
+
+  // Registrations for selected season
+  const selectedSeasonRegs = allRegistrations.filter(
+    (r) => r.season === selectedSeason.season,
+  );
+  const regByProfileId = new Map<string, SeasonRegistration>(
+    selectedSeasonRegs.map((r) => [r.profile_id, r]),
+  );
+  const seasonRegistrations: SeasonRegistrationEntry[] = selectedSeasonRegs
+    .map((reg) => {
+      const prof = profilesById[reg.profile_id];
+      if (!prof) return null;
+      return { ...reg, profile: prof };
+    })
+    .filter((x): x is SeasonRegistrationEntry => x !== null);
+
+  // Current user's registration & catch-up status for the ACTIVE season
+  const currentSeasonRegistration = currentProfileId
+    ? allRegistrations.find(
+        (r) =>
+          r.season === currentSeason.season && r.profile_id === currentProfileId,
+      ) ?? null
+    : null;
+  const pendingClassChange = currentProfileId
+    ? allClassChanges.find(
+        (req) =>
+          req.season === currentSeason.season &&
+          req.profile_id === currentProfileId &&
+          req.status === "pending",
+      ) ?? null
+    : null;
+
+  const userRuns = currentProfileId
+    ? allRuns.filter((r) => r.profile_id === currentProfileId)
+    : [];
+  const catchupStatus = getSeasonCatchupStatus({
+    seasonChallenges: currentSeasonChallengesAll,
+    userRuns,
+  });
+
+  const streaksByProfileId = computeSeasonStreaks({
+    seasonChallenges,
+    seasonRuns: allRuns,
+  });
+
+  const weekSummaries = buildWeekSummaries(
+    seasonChallenges,
+    allRuns,
+    dungeonsById,
+    profilesById,
+    regByProfileId,
+  );
+
+  const characterPresets = await getUserCharacterPresets(
+    currentProfileId ? profilesById[currentProfileId] ?? null : null,
+  );
+
   if (!selectedChallenge) {
     return {
-      isDemoMode: false,
+      isDemoMode,
       challenges,
       selectedChallenge: null,
       dungeon: null,
       participants: [],
       participantEntries: [],
       currentParticipant: null,
-      characterPresets: await getUserCharacterPresets(
-        currentProfileId ? profilesById[currentProfileId] ?? null : null,
-      ),
-      isJoined: false,
+      characterPresets,
+      isJoined: Boolean(currentSeasonRegistration),
       ranked: [],
       profilesById,
       feedRuns: [],
       dungeonsById,
+      currentSeason,
+      selectedSeason,
+      isViewingArchivedSeason,
+      seasonChallenges,
+      weekSummaries,
+      seasonRegistrations,
+      currentSeasonRegistration,
+      pendingClassChange,
+      catchupStatus,
+      streaksByProfileId,
     };
   }
 
-  const [participantsRes, runsRes] = await Promise.all([
-    supabase
+  if (isSupabaseConfigured()) {
+    const supabase = await createServerSupabaseClient();
+    const participantsRes = await supabase
       .from("challenge_participants")
-      .select("profile_id, dofus_name, dofus_class")
-      .eq("challenge_id", selectedChallenge.id),
-    supabase
-      .from("runs")
-      .select("*")
-      .eq("challenge_id", selectedChallenge.id)
-      .order("created_at", { ascending: false }),
-  ]);
+      .select("challenge_id, profile_id, dofus_name, dofus_class")
+      .eq("challenge_id", selectedChallenge.id);
+    rawPartRows =
+      (participantsRes.data as Array<{
+        challenge_id: string;
+        profile_id: string;
+        dofus_name: string | null;
+        dofus_class: string | null;
+      }> | null) ?? [];
 
-  const rawPartRows =
-    (participantsRes.data as Array<{
-      profile_id: string;
-      dofus_name: string | null;
-      dofus_class: string | null;
-    }> | null) ?? [];
+    const challengeRunIds = allRuns
+      .filter((r) => r.challenge_id === selectedChallenge.id)
+      .map((r) => r.id);
+    if (challengeRunIds.length > 0) {
+      const reactionsRes = await supabase
+        .from("run_reactions")
+        .select("run_id, profile_id, emoji")
+        .in("run_id", challengeRunIds);
+      reactions =
+        (reactionsRes.data as Array<{
+          run_id: string;
+          profile_id: string;
+          emoji: ReactionEmoji;
+        }> | null) ?? [];
+    }
+  } else {
+    rawPartRows = DEMO_PARTICIPANTS.filter(
+      (p) => p.challenge_id === selectedChallenge.id,
+    );
+  }
 
   const participantEntries: ChallengeParticipantEntry[] = rawPartRows
     .map((row) => {
       const profile = profilesById[row.profile_id];
       if (!profile) return null;
+      const reg = regByProfileId.get(row.profile_id);
       return {
         profile,
-        dofus_name: row.dofus_name ?? profile.dofus_name,
+        dofus_name: reg?.dofus_name ?? row.dofus_name ?? profile.dofus_name,
         dofus_class:
-          (row.dofus_class as DofusClassSlug | null) ?? profile.dofus_class,
+          reg?.dofus_class ??
+          (row.dofus_class as DofusClassSlug | null) ??
+          profile.dofus_class,
       };
     })
     .filter((x): x is ChallengeParticipantEntry => x !== null);
@@ -307,33 +519,13 @@ export async function getArenaData(
   const currentParticipant = currentProfileId
     ? participantEntries.find((e) => e.profile.id === currentProfileId) ?? null
     : null;
-  const characterPresets = await getUserCharacterPresets(
-    currentProfileId ? profilesById[currentProfileId] ?? null : null,
-  );
 
-  const runs = (runsRes.data as Run[] | null) ?? [];
-  const runIds = runs.map((r) => r.id);
+  const challengeRuns = allRuns
+    .filter((r) => r.challenge_id === selectedChallenge.id)
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 
-  let reactions: Array<{
-    run_id: string;
-    profile_id: string;
-    emoji: ReactionEmoji;
-  }> = [];
-  if (runIds.length > 0) {
-    const reactionsRes = await supabase
-      .from("run_reactions")
-      .select("run_id, profile_id, emoji")
-      .in("run_id", runIds);
-    reactions =
-      (reactionsRes.data as Array<{
-        run_id: string;
-        profile_id: string;
-        emoji: ReactionEmoji;
-      }> | null) ?? [];
-  }
-
-  const ranked = rankChallengeRuns(runs, selectedChallenge.ranking_mode);
-  const feedRuns: HydratedRun[] = runs.map((run) => ({
+  const ranked = rankChallengeRuns(challengeRuns, selectedChallenge.ranking_mode);
+  const feedRuns: HydratedRun[] = challengeRuns.map((run) => ({
     ...run,
     profile: profilesById[run.profile_id] ?? null,
     dungeon: dungeonsById[run.dungeon_id] ?? null,
@@ -342,7 +534,7 @@ export async function getArenaData(
   }));
 
   return {
-    isDemoMode: false,
+    isDemoMode,
     challenges,
     selectedChallenge,
     dungeon: dungeonsById[selectedChallenge.dungeon_id] ?? null,
@@ -350,11 +542,21 @@ export async function getArenaData(
     participantEntries,
     currentParticipant,
     characterPresets,
-    isJoined: Boolean(currentParticipant),
+    isJoined: Boolean(currentSeasonRegistration),
     ranked,
     profilesById,
     feedRuns,
     dungeonsById,
+    currentSeason,
+    selectedSeason,
+    isViewingArchivedSeason,
+    seasonChallenges,
+    weekSummaries,
+    seasonRegistrations,
+    currentSeasonRegistration,
+    pendingClassChange,
+    catchupStatus,
+    streaksByProfileId,
   };
 }
 
@@ -434,12 +636,14 @@ export async function getDungeonDetailData(
   crownRun: HydratedRun | null;
   runs: HydratedRun[];
   activeChallenge: WeeklyChallenge | null;
+  catchupForSeason: number | null;
 }> {
   let dungeon: Dungeon | null = null;
   let runs: Run[] = [];
   let profiles: Profile[] = [];
   let reactions: Array<{ run_id: string; profile_id: string; emoji: ReactionEmoji }> = [];
   let activeChallenge: WeeklyChallenge | null = null;
+  let catchupForSeason: number | null = null;
   let isDemoMode = false;
 
   if (!isSupabaseConfigured()) {
@@ -466,23 +670,54 @@ export async function getDungeonDetailData(
     dungeon = (dungeonData as Dungeon | null) ?? null;
 
     if (dungeon) {
-      const [runsRes, profilesRes, activeRes] = await Promise.all([
-        supabase
-          .from("runs")
-          .select("*")
-          .eq("dungeon_id", dungeon.id)
-          .order("duration_seconds", { ascending: true }),
-        supabase.from("profiles").select("*"),
-        supabase
-          .from("weekly_challenges")
-          .select("*")
-          .eq("status", "active")
-          .eq("dungeon_id", dungeon.id)
-          .maybeSingle(),
-      ]);
+      const [runsRes, profilesRes, activeRes, allChRes, seasonTables] =
+        await Promise.all([
+          supabase
+            .from("runs")
+            .select("*")
+            .eq("dungeon_id", dungeon.id)
+            .order("duration_seconds", { ascending: true }),
+          supabase.from("profiles").select("*"),
+          supabase
+            .from("weekly_challenges")
+            .select("*")
+            .eq("status", "active")
+            .eq("dungeon_id", dungeon.id)
+            .maybeSingle(),
+          supabase.from("weekly_challenges").select("*"),
+          safeLoadSeasonTables(supabase),
+        ]);
       runs = (runsRes.data as Run[] | null) ?? [];
       profiles = (profilesRes.data as Profile[] | null) ?? [];
       activeChallenge = (activeRes.data as WeeklyChallenge | null) ?? null;
+
+      if (currentProfileId) {
+        const allChallenges = (allChRes.data as WeeklyChallenge[] | null) ?? [];
+        const currentSeason = resolveActiveSeason(
+          seasonTables.seasons,
+          allChallenges,
+        );
+        const isRegistered = seasonTables.registrations.some(
+          (r) =>
+            r.season === currentSeason.season &&
+            r.profile_id === currentProfileId,
+        );
+        if (!isRegistered) {
+          const userRunsRes = await supabase
+            .from("runs")
+            .select("id, profile_id, dungeon_id, challenge_id, duration_seconds, turns, score, created_at")
+            .eq("profile_id", currentProfileId);
+          const catchup = getSeasonCatchupStatus({
+            seasonChallenges: allChallenges.filter(
+              (c) => c.season === currentSeason.season,
+            ),
+            userRuns: (userRunsRes.data as Run[] | null) ?? [],
+          });
+          if (catchup.missingWeeks.some((w) => w.dungeon_id === dungeon!.id)) {
+            catchupForSeason = currentSeason.season;
+          }
+        }
+      }
 
       if (runs.length > 0) {
         const reactRes = await supabase
@@ -503,7 +738,14 @@ export async function getDungeonDetailData(
   }
 
   if (!dungeon) {
-    return { isDemoMode, dungeon: null, crownRun: null, runs: [], activeChallenge: null };
+    return {
+      isDemoMode,
+      dungeon: null,
+      crownRun: null,
+      runs: [],
+      activeChallenge: null,
+      catchupForSeason: null,
+    };
   }
 
   const profilesById = indexProfiles(profiles);
@@ -526,80 +768,42 @@ export async function getDungeonDetailData(
     crownRun,
     runs: hydratedRuns,
     activeChallenge,
+    catchupForSeason,
   };
 }
 
 export interface SeasonStandingRow {
   profile: Profile;
+  displayName: string;
+  displayClass: DofusClassSlug | null;
   points: number;
   livePoints: number;
   wins: number;
   podiums: number;
   crowns: number;
   uniqueDungeons: number;
+  streak: SeasonStreakInfo;
 }
 
-export async function getSeasonLeaderboardData(): Promise<{
-  isDemoMode: boolean;
+function buildStandingsForSeason(input: {
+  seasonChallenges: WeeklyChallenge[];
+  allRuns: Run[];
+  profiles: Profile[];
+  registrations: SeasonRegistration[];
+}): {
   standings: SeasonStandingRow[];
-  season: number;
   hasActiveWeekLive: boolean;
   activeWeekNumber: number | null;
-}> {
-  let profiles: Profile[];
-  let results: WeeklyResultDraft[];
-  let runs: Run[];
-  let challenges: WeeklyChallenge[];
-  let isDemoMode = false;
-
-  if (!isSupabaseConfigured()) {
-    isDemoMode = true;
-    profiles = DEMO_PROFILES;
-    results = DEMO_WEEKLY_RESULTS;
-    runs = DEMO_RUNS;
-    challenges = DEMO_CHALLENGES;
-  } else {
-    const supabase = await createServerSupabaseClient();
-    const [pRes, wrRes, rRes, chRes] = await Promise.all([
-      supabase.from("profiles").select("*"),
-      supabase.from("weekly_results").select("*"),
-      supabase.from("runs").select("*"),
-      supabase.from("weekly_challenges").select("*"),
-    ]);
-    profiles = (pRes.data as Profile[] | null) ?? [];
-    results = (wrRes.data as WeeklyResultDraft[] | null) ?? [];
-    runs = (rRes.data as Run[] | null) ?? [];
-    challenges = (chRes.data as WeeklyChallenge[] | null) ?? [];
-  }
-
-  // Merge finalized weekly_results with live provisional results from active challenge(s)
-  const finalizedChallengeIds = new Set(results.map((r) => r.challenge_id));
-  const activeChallenge =
-    challenges.find(
-      (c) => c.status === "active" && !finalizedChallengeIds.has(c.id),
-    ) ?? null;
-
-  let liveResults: WeeklyResultDraft[] = [];
-  if (activeChallenge) {
-    const activeRuns = runs.filter((r) => r.challenge_id === activeChallenge.id);
-    const priorDungeonRuns = runs.filter(
-      (r) =>
-        r.dungeon_id === activeChallenge.dungeon_id &&
-        r.challenge_id !== activeChallenge.id,
-    );
-    liveResults = computeWeeklyResults({
-      challengeId: activeChallenge.id,
-      rankingMode: activeChallenge.ranking_mode,
-      challengeRuns: activeRuns,
-      priorDungeonRuns,
-    });
-  }
+} {
+  const { seasonChallenges, allRuns, profiles, registrations } = input;
+  const profilesById = indexProfiles(profiles);
+  const regByProfileId = new Map(registrations.map((r) => [r.profile_id, r]));
 
   const crownsByProfile = new Map<string, number>();
   const runsByDungeon = new Map<number, Run[]>();
   const uniqueDungeonsByProfile = new Map<string, Set<number>>();
 
-  for (const run of runs) {
+  for (const run of allRuns) {
     const dList = runsByDungeon.get(run.dungeon_id) ?? [];
     dList.push(run);
     runsByDungeon.set(run.dungeon_id, dList);
@@ -619,69 +823,233 @@ export async function getSeasonLeaderboardData(): Promise<{
     }
   }
 
+  const streaksByProfileId = computeSeasonStreaks({
+    seasonChallenges,
+    seasonRuns: allRuns,
+  });
+
   const stats = new Map<
     string,
     { points: number; livePoints: number; wins: number; podiums: number }
   >();
-  for (const row of results) {
-    const cur = stats.get(row.profile_id) ?? {
-      points: 0,
-      livePoints: 0,
-      wins: 0,
-      podiums: 0,
-    };
-    cur.points += row.points;
-    if (row.rank === 1) cur.wins += 1;
-    if (row.rank <= 3) cur.podiums += 1;
-    stats.set(row.profile_id, cur);
-  }
-  for (const row of liveResults) {
-    const cur = stats.get(row.profile_id) ?? {
-      points: 0,
-      livePoints: 0,
-      wins: 0,
-      podiums: 0,
-    };
-    cur.points += row.points;
-    cur.livePoints += row.points;
-    if (row.rank === 1) cur.wins += 1;
-    if (row.rank <= 3) cur.podiums += 1;
-    stats.set(row.profile_id, cur);
-  }
 
-  const standings: SeasonStandingRow[] = profiles
-    .map((profile) => {
-      const s = stats.get(profile.id) ?? {
+  let hasActiveWeekLive = false;
+  let activeWeekNumber: number | null = null;
+
+  for (const ch of seasonChallenges) {
+    const chRuns = allRuns.filter((r) => r.challenge_id === ch.id);
+    if (ch.status === "active" && chRuns.length > 0) {
+      hasActiveWeekLive = true;
+      activeWeekNumber = ch.week_number;
+    }
+    const ranked = rankChallengeRuns(chRuns, ch.ranking_mode);
+    for (const entry of ranked) {
+      const score = getEffectiveScore(entry.bestRun);
+      const cur = stats.get(entry.profileId) ?? {
         points: 0,
         livePoints: 0,
         wins: 0,
         podiums: 0,
       };
+      cur.points += score;
+      if (ch.status === "active") {
+        cur.livePoints += score;
+      }
+      if (entry.rank === 1) cur.wins += 1;
+      if (entry.rank <= 3) cur.podiums += 1;
+      stats.set(entry.profileId, cur);
+    }
+  }
+
+  const totalWeeks = seasonChallenges.filter(
+    (c) => c.status === "closed" || c.status === "active",
+  ).length;
+
+  const participantProfileIds = new Set<string>([
+    ...stats.keys(),
+    ...registrations.map((r) => r.profile_id),
+  ]);
+
+  const standings: SeasonStandingRow[] = Array.from(participantProfileIds)
+    .map((pid) => {
+      const profile = profilesById[pid];
+      if (!profile) return null;
+      const reg = regByProfileId.get(pid);
+      const s = stats.get(pid) ?? {
+        points: 0,
+        livePoints: 0,
+        wins: 0,
+        podiums: 0,
+      };
+      const streak = streaksByProfileId[pid] ?? {
+        completedWeeks: 0,
+        totalWeeks,
+        isPerfectStreak: false,
+      };
       return {
         profile,
+        displayName: reg?.dofus_name || profile.dofus_name || profile.discord_nickname,
+        displayClass: reg?.dofus_class ?? profile.dofus_class,
         points: s.points,
         livePoints: s.livePoints,
         wins: s.wins,
         podiums: s.podiums,
-        crowns: crownsByProfile.get(profile.id) ?? 0,
-        uniqueDungeons: uniqueDungeonsByProfile.get(profile.id)?.size ?? 0,
+        crowns: crownsByProfile.get(pid) ?? 0,
+        uniqueDungeons: uniqueDungeonsByProfile.get(pid)?.size ?? 0,
+        streak,
       };
     })
+    .filter((x): x is SeasonStandingRow => x !== null)
     .sort(
       (a, b) =>
         b.points - a.points ||
-        b.crowns - a.crowns ||
         b.wins - a.wins ||
+        b.crowns - a.crowns ||
         b.uniqueDungeons - a.uniqueDungeons,
     );
+
+  return { standings, hasActiveWeekLive, activeWeekNumber };
+}
+
+export async function getSeasonLeaderboardData(targetSeason?: number): Promise<{
+  isDemoMode: boolean;
+  standings: SeasonStandingRow[];
+  season: Season;
+  hasActiveWeekLive: boolean;
+  activeWeekNumber: number | null;
+  totalWeeks: number;
+}> {
+  let profiles: Profile[];
+  let runs: Run[];
+  let challenges: WeeklyChallenge[];
+  let seasons: Season[];
+  let registrations: SeasonRegistration[];
+  let isDemoMode = false;
+
+  if (!isSupabaseConfigured()) {
+    isDemoMode = true;
+    profiles = DEMO_PROFILES;
+    runs = DEMO_RUNS;
+    challenges = DEMO_CHALLENGES;
+    seasons = DEMO_SEASONS;
+    registrations = DEMO_SEASON_REGISTRATIONS;
+  } else {
+    const supabase = await createServerSupabaseClient();
+    const [pRes, rRes, chRes, seasonTables] = await Promise.all([
+      supabase.from("profiles").select("*"),
+      supabase.from("runs").select("*"),
+      supabase.from("weekly_challenges").select("*"),
+      safeLoadSeasonTables(supabase),
+    ]);
+    profiles = (pRes.data as Profile[] | null) ?? [];
+    runs = (rRes.data as Run[] | null) ?? [];
+    challenges = (chRes.data as WeeklyChallenge[] | null) ?? [];
+    seasons = seasonTables.seasons;
+    registrations = seasonTables.registrations;
+  }
+
+  const activeSeason = resolveActiveSeason(seasons, challenges);
+  const season = targetSeason
+    ? seasons.find((s) => s.season === targetSeason) ??
+      makeDefaultSeason(targetSeason)
+    : activeSeason;
+
+  const seasonChallenges = challenges.filter((c) => c.season === season.season);
+  const seasonRegs = registrations.filter((r) => r.season === season.season);
+  const { standings, hasActiveWeekLive, activeWeekNumber } =
+    buildStandingsForSeason({
+      seasonChallenges,
+      allRuns: runs,
+      profiles,
+      registrations: seasonRegs,
+    });
 
   return {
     isDemoMode,
     standings,
-    season: activeChallenge?.season ?? 1,
-    hasActiveWeekLive: liveResults.length > 0,
-    activeWeekNumber: activeChallenge?.week_number ?? null,
+    season,
+    hasActiveWeekLive,
+    activeWeekNumber,
+    totalWeeks: seasonChallenges.filter(
+      (c) => c.status === "closed" || c.status === "active",
+    ).length,
   };
+}
+
+export interface ClosedSeasonArchive {
+  season: Season;
+  standings: SeasonStandingRow[];
+  weeks: SeasonWeekSummary[];
+}
+
+export async function getHistoryData(): Promise<{
+  isDemoMode: boolean;
+  closedSeasons: ClosedSeasonArchive[];
+}> {
+  let profiles: Profile[];
+  let dungeons: Dungeon[];
+  let runs: Run[];
+  let challenges: WeeklyChallenge[];
+  let seasons: Season[];
+  let registrations: SeasonRegistration[];
+  let isDemoMode = false;
+
+  if (!isSupabaseConfigured()) {
+    isDemoMode = true;
+    profiles = DEMO_PROFILES;
+    dungeons = DEMO_DUNGEONS;
+    runs = DEMO_RUNS;
+    challenges = DEMO_CHALLENGES;
+    seasons = DEMO_SEASONS;
+    registrations = DEMO_SEASON_REGISTRATIONS;
+  } else {
+    const supabase = await createServerSupabaseClient();
+    const [pRes, dRes, rRes, chRes, seasonTables] = await Promise.all([
+      supabase.from("profiles").select("*"),
+      supabase.from("dungeons").select("*"),
+      supabase.from("runs").select("*"),
+      supabase.from("weekly_challenges").select("*"),
+      safeLoadSeasonTables(supabase),
+    ]);
+    profiles = (pRes.data as Profile[] | null) ?? [];
+    dungeons = (dRes.data as Dungeon[] | null) ?? [];
+    runs = (rRes.data as Run[] | null) ?? [];
+    challenges = (chRes.data as WeeklyChallenge[] | null) ?? [];
+    seasons = seasonTables.seasons;
+    registrations = seasonTables.registrations;
+  }
+
+  const profilesById = indexProfiles(profiles);
+  const dungeonsById = indexDungeons(dungeons);
+
+  // STRICTLY only closed seasons (never show active season in Historique)
+  const closedSeasonRows = seasons
+    .filter((s) => s.status === "closed")
+    .sort((a, b) => b.season - a.season);
+
+  const closedSeasons: ClosedSeasonArchive[] = closedSeasonRows.map((season) => {
+    const seasonChallenges = challenges
+      .filter((c) => c.season === season.season)
+      .sort((a, b) => a.week_number - b.week_number);
+    const seasonRegs = registrations.filter((r) => r.season === season.season);
+    const regByProfileId = new Map(seasonRegs.map((r) => [r.profile_id, r]));
+    const { standings } = buildStandingsForSeason({
+      seasonChallenges,
+      allRuns: runs,
+      profiles,
+      registrations: seasonRegs,
+    });
+    const weeks = buildWeekSummaries(
+      seasonChallenges,
+      runs,
+      dungeonsById,
+      profilesById,
+      regByProfileId,
+    );
+    return { season, standings, weeks };
+  });
+
+  return { isDemoMode, closedSeasons };
 }
 
 export async function getPlayerProfileData(profileId: string): Promise<{
@@ -697,7 +1065,7 @@ export async function getPlayerProfileData(profileId: string): Promise<{
   let profiles: Profile[];
   let dungeons: Dungeon[];
   let runs: Run[];
-  let results: WeeklyResultDraft[];
+  let challenges: WeeklyChallenge[];
   let badges: Array<{
     id: string;
     profile_id: string;
@@ -711,15 +1079,15 @@ export async function getPlayerProfileData(profileId: string): Promise<{
     profiles = DEMO_PROFILES;
     dungeons = DEMO_DUNGEONS;
     runs = DEMO_RUNS;
-    results = DEMO_WEEKLY_RESULTS;
+    challenges = DEMO_CHALLENGES;
     badges = DEMO_BADGES;
   } else {
     const supabase = await createServerSupabaseClient();
-    const [pRes, dRes, rRes, wrRes, bRes] = await Promise.all([
+    const [pRes, dRes, rRes, chRes, bRes] = await Promise.all([
       supabase.from("profiles").select("*"),
       supabase.from("dungeons").select("*"),
       supabase.from("runs").select("*").order("created_at", { ascending: false }),
-      supabase.from("weekly_results").select("*").eq("profile_id", profileId),
+      supabase.from("weekly_challenges").select("*"),
       supabase
         .from("user_badges")
         .select("*")
@@ -729,7 +1097,7 @@ export async function getPlayerProfileData(profileId: string): Promise<{
     profiles = (pRes.data as Profile[] | null) ?? [];
     dungeons = (dRes.data as Dungeon[] | null) ?? [];
     runs = (rRes.data as Run[] | null) ?? [];
-    results = (wrRes.data as WeeklyResultDraft[] | null) ?? [];
+    challenges = (chRes.data as WeeklyChallenge[] | null) ?? [];
     badges =
       (bRes.data as Array<{
         id: string;
@@ -782,44 +1150,19 @@ export async function getPlayerProfileData(profileId: string): Promise<{
     reactions: [],
   }));
 
-  const playerResults = results.filter((r) => r.profile_id === profileId);
-  let livePoints = 0;
-  let liveWin = 0;
-  const activeChallenge = !isSupabaseConfigured()
-    ? DEMO_CHALLENGES.find((c) => c.status === "active") ?? null
-    : (
-        await (await createServerSupabaseClient())
-          .from("weekly_challenges")
-          .select("*")
-          .eq("status", "active")
-          .maybeSingle()
-      ).data as WeeklyChallenge | null;
-
-  if (
-    activeChallenge &&
-    !playerResults.some((r) => r.challenge_id === activeChallenge.id)
-  ) {
-    const activeRuns = runs.filter((r) => r.challenge_id === activeChallenge.id);
-    const priorDungeonRuns = runs.filter(
-      (r) =>
-        r.dungeon_id === activeChallenge.dungeon_id &&
-        r.challenge_id !== activeChallenge.id,
-    );
-    const liveDrafts = computeWeeklyResults({
-      challengeId: activeChallenge.id,
-      rankingMode: activeChallenge.ranking_mode,
-      challengeRuns: activeRuns,
-      priorDungeonRuns,
-    });
-    const mine = liveDrafts.find((d) => d.profile_id === profileId);
+  // Compute total points & wins identically to Panthéon (sum of best run score per challenge)
+  let points = 0;
+  let wins = 0;
+  for (const ch of challenges) {
+    const chRuns = runs.filter((r) => r.challenge_id === ch.id);
+    const ranked = rankChallengeRuns(chRuns, ch.ranking_mode);
+    const mine = ranked.find((e) => e.profileId === profileId);
     if (mine) {
-      livePoints = mine.points;
-      if (mine.rank === 1) liveWin = 1;
+      points += getEffectiveScore(mine.bestRun);
+      if (mine.rank === 1) wins += 1;
     }
   }
 
-  const points = playerResults.reduce((acc, r) => acc + r.points, 0) + livePoints;
-  const wins = playerResults.filter((r) => r.rank === 1).length + liveWin;
   const uniqueDungeons = new Set(playerRuns.map((r) => r.dungeon_id)).size;
 
   return {
@@ -836,6 +1179,10 @@ export async function getPlayerProfileData(profileId: string): Promise<{
   };
 }
 
+export interface HydratedClassChangeRequest extends SeasonClassChangeRequest {
+  profile: Profile | null;
+}
+
 export async function getAdminDashboardData(
   currentProfile: Profile | null = null,
 ): Promise<{
@@ -846,11 +1193,15 @@ export async function getAdminDashboardData(
   recentRuns: HydratedRun[];
   recentDungeonIds: number[];
   characterPresets: CharacterPreset[];
+  currentSeason: Season;
+  pendingClassChangeRequests: HydratedClassChangeRequest[];
 }> {
   let dungeons: Dungeon[];
   let challenges: WeeklyChallenge[];
   let runs: Run[];
   let profiles: Profile[];
+  let seasons: Season[];
+  let classChangeRequests: SeasonClassChangeRequest[];
   let isDemoMode = false;
 
   if (!isSupabaseConfigured()) {
@@ -863,9 +1214,11 @@ export async function getAdminDashboardData(
       (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
     );
     profiles = DEMO_PROFILES;
+    seasons = DEMO_SEASONS;
+    classChangeRequests = DEMO_CLASS_CHANGE_REQUESTS;
   } else {
     const supabase = await createServerSupabaseClient();
-    const [dRes, cRes, rRes, pRes] = await Promise.all([
+    const [dRes, cRes, rRes, pRes, seasonTables] = await Promise.all([
       supabase.from("dungeons").select("*").order("level", { ascending: true }),
       supabase
         .from("weekly_challenges")
@@ -878,11 +1231,14 @@ export async function getAdminDashboardData(
         .order("created_at", { ascending: false })
         .limit(30),
       supabase.from("profiles").select("*"),
+      safeLoadSeasonTables(supabase),
     ]);
     dungeons = (dRes.data as Dungeon[] | null) ?? [];
     challenges = (cRes.data as WeeklyChallenge[] | null) ?? [];
     runs = (rRes.data as Run[] | null) ?? [];
     profiles = (pRes.data as Profile[] | null) ?? [];
+    seasons = seasonTables.seasons;
+    classChangeRequests = seasonTables.classChangeRequests;
   }
 
   const profilesById = indexProfiles(profiles);
@@ -895,6 +1251,15 @@ export async function getAdminDashboardData(
     reactions: [],
   }));
 
+  const currentSeason = resolveActiveSeason(seasons, challenges);
+  const pendingClassChangeRequests: HydratedClassChangeRequest[] =
+    classChangeRequests
+      .filter((r) => r.status === "pending")
+      .map((r) => ({
+        ...r,
+        profile: profilesById[r.profile_id] ?? null,
+      }));
+
   const characterPresets = await getUserCharacterPresets(currentProfile);
 
   return {
@@ -905,5 +1270,7 @@ export async function getAdminDashboardData(
     recentRuns,
     recentDungeonIds: challenges.map((c) => c.dungeon_id),
     characterPresets,
+    currentSeason,
+    pendingClassChangeRequests,
   };
 }

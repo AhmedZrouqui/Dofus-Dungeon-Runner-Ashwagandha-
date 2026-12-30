@@ -29,6 +29,7 @@ async function DungeonDetailContent({
       crownRun={data.crownRun}
       runs={data.runs}
       activeChallenge={data.activeChallenge}
+      catchupForSeason={data.catchupForSeason}
       currentProfile={profile}
       locale={locale}
     />

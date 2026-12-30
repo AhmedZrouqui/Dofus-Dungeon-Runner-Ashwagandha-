@@ -25,6 +25,7 @@ interface DungeonDetailClientProps {
   crownRun: HydratedRun | null;
   runs: HydratedRun[];
   activeChallenge: WeeklyChallenge | null;
+  catchupForSeason?: number | null;
   currentProfile: Profile | null;
   locale: Locale;
 }
@@ -34,6 +35,7 @@ export function DungeonDetailClient({
   crownRun,
   runs,
   activeChallenge,
+  catchupForSeason = null,
   currentProfile,
   locale,
 }: DungeonDetailClientProps) {
@@ -90,6 +92,24 @@ export function DungeonDetailClient({
         <ArrowLeft className="h-4 w-4" />
         {dict.common.back}
       </Link>
+
+      {catchupForSeason !== null && (
+        <div className="game-card-gold flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+          <p className="text-sm font-bold text-[#ffe29e]">
+            🎯{" "}
+            {locale === "fr"
+              ? `Donjon requis pour débloquer ton inscription à la Saison ${catchupForSeason} ! Soumets une run ici pour le valider (0 pt de saison sur les semaines clôturées).`
+              : `Required dungeon to unlock your Season ${catchupForSeason} registration! Submit a run here to clear it (0 season pts for closed weeks).`}
+          </p>
+          <button
+            type="button"
+            onClick={() => setSubmitOpen(true)}
+            className="game-btn game-btn-emerald px-4 py-2 text-xs"
+          >
+            {locale === "fr" ? "Valider ce donjon" : "Clear this dungeon"}
+          </button>
+        </div>
+      )}
 
       <section className="game-card-gold p-6 sm:p-8">
         <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
@@ -333,7 +353,7 @@ export function DungeonDetailClient({
         open={submitOpen}
         onClose={() => setSubmitOpen(false)}
         dungeon={dungeon}
-        challenge={activeChallenge}
+        challenge={catchupForSeason !== null ? null : activeChallenge}
         defaultClass={currentProfile?.dofus_class ?? null}
         locale={locale}
       />

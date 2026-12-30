@@ -4,6 +4,10 @@ export type RankingMode = "time" | "turns" | "score";
 
 export type ChallengeStatus = "upcoming" | "active" | "closed";
 
+export type SeasonStatus = "active" | "closed";
+
+export type ClassChangeRequestStatus = "pending" | "approved" | "rejected";
+
 export type RunSource = "web" | "discord";
 
 export const REACTION_EMOJIS = ["🔥", "💀", "👑", "😂", "🍀", "👏"] as const;
@@ -72,6 +76,41 @@ export interface Dungeon {
   level: number;
   difficulty?: number | null;
   boss_image_url: string | null;
+}
+
+export interface Season {
+  season: number;
+  title_fr: string;
+  title_en: string;
+  status: SeasonStatus;
+  started_at: string;
+  ended_at: string | null;
+  created_at: string;
+}
+
+export interface SeasonRegistration {
+  season: number;
+  profile_id: string;
+  dofus_name: string;
+  dofus_class: DofusClassSlug | null;
+  class_change_used: boolean;
+  joined_at: string;
+  updated_at: string;
+}
+
+export interface SeasonClassChangeRequest {
+  id: string;
+  season: number;
+  profile_id: string;
+  from_name: string | null;
+  from_class: DofusClassSlug | null;
+  to_name: string;
+  to_class: DofusClassSlug;
+  reason: string | null;
+  status: ClassChangeRequestStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
 }
 
 export interface WeeklyChallenge {

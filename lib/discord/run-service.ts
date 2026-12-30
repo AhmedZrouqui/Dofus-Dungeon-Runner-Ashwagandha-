@@ -1,9 +1,11 @@
 import crypto from "node:crypto";
+import { getDofusClassName } from "@/lib/data/classes";
 import { evaluateSubmissionBadges } from "@/lib/domain/badges";
 import {
   compareRuns,
   didDethroneLeader,
   findDungeonCrown,
+  getEffectiveScore,
   rankChallengeRuns,
 } from "@/lib/domain/ranking";
 import { calculateRunScore } from "@/lib/domain/score";
@@ -16,11 +18,16 @@ import type {
   RankingMode,
   Run,
   RunSource,
+  SeasonRegistration,
   WeeklyChallenge,
 } from "@/lib/domain/types";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { getScreenshotPublicUrl } from "@/lib/supabase/env";
-import { sendDethronedWebhook, sendRunSubmittedWebhook } from "./webhooks";
+import {
+  sendDethronedWebhook,
+  sendRunSubmittedWebhook,
+  type ClassementStandingLine,
+} from "./webhooks";
 
 export const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
 
@@ -237,6 +244,7 @@ export async function recordRunAndEvaluate(
 
   let currentRank: number | null = null;
   let totalPlayers: number | null = null;
+  let updatedStandings: ClassementStandingLine[] | undefined;
   if (input.challenge) {
     const rankedAfter = rankChallengeRuns(
       [...priorChallengeRuns, run],
@@ -245,6 +253,52 @@ export async function recordRunAndEvaluate(
     const mine = rankedAfter.find((e) => e.profileId === input.profile.id);
     currentRank = mine?.rank ?? null;
     totalPlayers = rankedAfter.length;
+
+    const rankedProfileIds = rankedAfter.map((e) => e.profileId);
+    const [profilesRes, seasonRegsRes] = await Promise.all([
+      supabase.from("profiles").select("*").in("id", rankedProfileIds),
+      supabase
+        .from("season_registrations")
+        .select("profile_id, dofus_name, dofus_class")
+        .eq("season", input.challenge.season)
+        .in("profile_id", rankedProfileIds)
+        .then((r) => r, () => ({ data: null })),
+    ]);
+
+    const profilesById = new Map<string, Profile>(
+      ((profilesRes.data as Profile[] | null) ?? []).map((p) => [p.id, p]),
+    );
+    const regByProfileId = new Map<
+      string,
+      Pick<SeasonRegistration, "profile_id" | "dofus_name" | "dofus_class">
+    >(
+      (
+        (seasonRegsRes.data as Array<
+          Pick<SeasonRegistration, "profile_id" | "dofus_name" | "dofus_class">
+        > | null) ?? []
+      ).map((r) => [r.profile_id, r]),
+    );
+
+    updatedStandings = rankedAfter.map((entry) => {
+      const prof = profilesById.get(entry.profileId);
+      const reg = regByProfileId.get(entry.profileId);
+      return {
+        rank: entry.rank,
+        name:
+          reg?.dofus_name ||
+          prof?.dofus_name ||
+          prof?.discord_nickname ||
+          "Aventurier",
+        classNameFr: getDofusClassName(
+          reg?.dofus_class ?? entry.bestRun.dofus_class ?? prof?.dofus_class,
+          "fr",
+        ),
+        score: getEffectiveScore(entry.bestRun),
+        durationSeconds: entry.bestRun.duration_seconds,
+        turns: entry.bestRun.turns,
+        isCurrentPlayer: entry.profileId === input.profile.id,
+      };
+    });
   }
 
   const runWebhookPromise = sendRunSubmittedWebhook({
@@ -262,6 +316,7 @@ export async function recordRunAndEvaluate(
     brokeCrown,
     newBadges,
     screenshotUrl: getScreenshotPublicUrl(run.screenshot_path),
+    updatedStandings,
   }).catch((err) => {
     console.warn("Run submitted webhook failed:", err);
   });

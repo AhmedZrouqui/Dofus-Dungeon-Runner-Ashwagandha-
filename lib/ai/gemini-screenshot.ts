@@ -1,5 +1,9 @@
 import { DOFUS_CLASSES } from "@/lib/data/classes";
 import {
+  parseThreeTabExtractionJson,
+  type RawThreeTabExtraction,
+} from "@/lib/domain/discord-submit-validation";
+import {
   evaluateScreenshotExtraction,
   evaluateStreakFight,
   parseRawExtractionJson,
@@ -320,4 +324,110 @@ export async function analyzeDofusStreak(params: {
   );
 
   return { modelUsed, fights };
+}
+
+const THREE_TAB_PROMPT = [
+  "You are verifying a Dofus 3 (Unity) dungeon submission consisting of 3 required screenshots from the 'Combat terminé' / 'Fight ended' window:",
+  "- Image labeled 'Tab 1 (Personnage)': MUST be the 'Personnage' tab showing the 'VICTOIRE' banner, full-body character render, character name, duration/turns at top-right, and enemy icons.",
+  "- Image labeled 'Tab 2 (Résumé)': MUST be the 'Résumé' tab showing 'GAGNANTS' / 'WINNERS' table (character names + level; 1 row = solo win) and 'PERDANTS' / 'LOSERS' list with exact monster/boss names (strip 'Niv.XXX' / 'Lvl.XXX').",
+  "- Image labeled 'Tab 3 (Statistiques)': MUST be the 'Statistiques' tab showing damage/healing/shield rows and duration/turns at top-right.",
+  "",
+  "Return strict JSON matching the schema:",
+  "- hasPersonnageTab: true ONLY if Tab 1 is actually the 'Personnage' end-of-fight tab.",
+  "- hasResumeTab: true ONLY if Tab 2 is actually the 'Résumé' end-of-fight tab.",
+  "- hasStatistiquesTab: true ONLY if Tab 3 is actually the 'Statistiques' end-of-fight tab.",
+  "- tabsBelongToSameFight: true ONLY if the visible duration and turns at the top-right match across the valid end-of-fight tabs (and if stats/names look consistent). Set false if they clearly show different fights.",
+  "- duration: fight duration in MM:SS or H:MM:SS at top-right (before turns). null if unreadable.",
+  "- turns: integer number of turns next to the stopwatch icon right after duration (NOT % drop bonus or level). null if unreadable.",
+  "- characterNameFromPersonnage: character name shown under the character render on Tab 1 (Personnage), else null.",
+  `- detectedClass: ONLY return one of these slugs if reasonably confident from the character render/icon on Tab 1 (or portrait on Tab 2), otherwise null: ${CLASS_SLUGS_LIST}.`,
+  "- winners: array of character names listed under 'GAGNANTS' / 'WINNERS' on Tab 2 (names only, no XP/Kamas/levels).",
+  "- losers: array of monster names listed under 'PERDANTS' / 'LOSERS' on Tab 2 (strip 'Niv.XXX' / 'Lvl.XXX').",
+  "- winnerLevel: integer level of the first winner on Tab 2 if visible, else null.",
+].join("\n");
+
+const THREE_TAB_RESPONSE_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    hasPersonnageTab: { type: "BOOLEAN" },
+    hasResumeTab: { type: "BOOLEAN" },
+    hasStatistiquesTab: { type: "BOOLEAN" },
+    tabsBelongToSameFight: { type: "BOOLEAN" },
+    duration: { type: "STRING", nullable: true },
+    turns: { type: "INTEGER", nullable: true },
+    characterNameFromPersonnage: { type: "STRING", nullable: true },
+    detectedClass: { type: "STRING", nullable: true },
+    winners: {
+      type: "ARRAY",
+      items: { type: "STRING" },
+    },
+    losers: {
+      type: "ARRAY",
+      items: { type: "STRING" },
+    },
+    winnerLevel: { type: "INTEGER", nullable: true },
+  },
+  required: [
+    "hasPersonnageTab",
+    "hasResumeTab",
+    "hasStatistiquesTab",
+    "tabsBelongToSameFight",
+    "duration",
+    "turns",
+    "characterNameFromPersonnage",
+    "detectedClass",
+    "winners",
+    "losers",
+    "winnerLevel",
+  ],
+};
+
+export async function analyzeThreeTabSubmission(params: {
+  personnage: { bytes: Uint8Array; mimeType: string };
+  resume: { bytes: Uint8Array; mimeType: string };
+  statistiques: { bytes: Uint8Array; mimeType: string };
+}): Promise<{ modelUsed: string; raw: RawThreeTabExtraction }> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new GeminiApiError("GEMINI_API_KEY is not configured.", 500);
+  }
+
+  const parts: Array<Record<string, unknown>> = [
+    { text: THREE_TAB_PROMPT },
+    { text: "Tab 1 (Personnage):" },
+    {
+      inlineData: {
+        mimeType: params.personnage.mimeType,
+        data: Buffer.from(params.personnage.bytes).toString("base64"),
+      },
+    },
+    { text: "Tab 2 (Résumé):" },
+    {
+      inlineData: {
+        mimeType: params.resume.mimeType,
+        data: Buffer.from(params.resume.bytes).toString("base64"),
+      },
+    },
+    { text: "Tab 3 (Statistiques):" },
+    {
+      inlineData: {
+        mimeType: params.statistiques.mimeType,
+        data: Buffer.from(params.statistiques.bytes).toString("base64"),
+      },
+    },
+  ];
+
+  const { modelUsed, rawText } = await callGeminiWithFallback({
+    apiKey,
+    parts,
+    responseSchema: THREE_TAB_RESPONSE_SCHEMA,
+    timeoutMs: 25000,
+  });
+
+  const raw = parseThreeTabExtractionJson(rawText);
+  if (!raw) {
+    throw new GeminiApiError("Could not parse Gemini 3-tab JSON response.", 502);
+  }
+
+  return { modelUsed, raw };
 }

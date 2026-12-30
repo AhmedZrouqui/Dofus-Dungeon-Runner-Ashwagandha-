@@ -7,7 +7,7 @@ import {
 } from "@/lib/discord/commands";
 import { verifyDiscordSignature } from "@/lib/discord/verify";
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();

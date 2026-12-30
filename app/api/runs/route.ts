@@ -1,10 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { recordRunAndEvaluate, validateScreenshot } from "@/lib/discord/run-service";
+import { getSeasonCatchupStatus } from "@/lib/domain/seasons";
 import { parseDuration } from "@/lib/domain/time-parser";
 import {
   DOFUS_CLASS_SLUGS,
   type DofusClassSlug,
   type Dungeon,
+  type Run,
+  type SeasonRegistration,
   type WeeklyChallenge,
 } from "@/lib/domain/types";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
@@ -99,6 +102,7 @@ export async function POST(request: NextRequest) {
   }
 
   let challenge: WeeklyChallenge | null = null;
+  let effectiveClass: DofusClassSlug | null = dofusClass;
   if (rawChallengeId) {
     const { data: chData } = await adminSupabase
       .from("weekly_challenges")
@@ -107,6 +111,47 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
     if (chData && (chData as WeeklyChallenge).status === "active") {
       challenge = chData as WeeklyChallenge;
+    }
+  }
+
+  // Enforce season subscription & locked class per season when submitting to a weekly challenge
+  if (challenge) {
+    const { data: seasonRegRow } = await adminSupabase
+      .from("season_registrations")
+      .select("*")
+      .eq("season", challenge.season)
+      .eq("profile_id", profile.id)
+      .maybeSingle();
+
+    if (!seasonRegRow) {
+      const [seasonChallengesRes, userRunsRes] = await Promise.all([
+        adminSupabase
+          .from("weekly_challenges")
+          .select("*")
+          .eq("season", challenge.season),
+        adminSupabase
+          .from("runs")
+          .select("id, profile_id, dungeon_id, challenge_id, duration_seconds, turns, score, created_at")
+          .eq("profile_id", profile.id),
+      ]);
+      const catchup = getSeasonCatchupStatus({
+        seasonChallenges:
+          (seasonChallengesRes.data as WeeklyChallenge[] | null) ?? [],
+        userRuns: (userRunsRes.data as Run[] | null) ?? [],
+      });
+      return NextResponse.json(
+        {
+          error: !catchup.canSubscribe
+            ? `Valide d'abord les donjons des semaines précédentes puis inscris-toi à la Saison ${challenge.season} !`
+            : `Inscris-toi d'abord à la Saison ${challenge.season} avant de soumettre ta run !`,
+        },
+        { status: 403 },
+      );
+    }
+
+    const reg = seasonRegRow as SeasonRegistration;
+    if (reg.dofus_class) {
+      effectiveClass = reg.dofus_class;
     }
   }
 
@@ -119,7 +164,7 @@ export async function POST(request: NextRequest) {
       durationSeconds,
       turns,
       score,
-      dofusClass,
+      dofusClass: effectiveClass,
       note,
       source: "web",
       imageBytes,

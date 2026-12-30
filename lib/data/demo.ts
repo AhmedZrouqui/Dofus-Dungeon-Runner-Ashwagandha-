@@ -7,6 +7,9 @@ import type {
   Profile,
   ReactionEmoji,
   Run,
+  Season,
+  SeasonClassChangeRequest,
+  SeasonRegistration,
   WeeklyChallenge,
   WeeklyResultDraft,
 } from "@/lib/domain/types";
@@ -302,13 +305,57 @@ export const DEMO_REACTIONS: Array<{
   { run_id: "demo-r5", profile_id: "demo-p3", emoji: "🍀" },
 ];
 
+export const DEMO_SEASONS: Season[] = [
+  {
+    season: 1,
+    title_fr: "Saison 1",
+    title_en: "Season 1",
+    status: "active",
+    started_at: "2026-12-19T00:00:00.000Z",
+    ended_at: null,
+    created_at: "2026-12-19T00:00:00.000Z",
+  },
+];
+
+export const DEMO_SEASON_REGISTRATIONS: SeasonRegistration[] = [
+  {
+    season: 1,
+    profile_id: "demo-p1",
+    dofus_name: "GrosIop-Du-Nord",
+    dofus_class: "iop",
+    class_change_used: false,
+    joined_at: "2026-12-19T10:00:00.000Z",
+    updated_at: "2026-12-19T10:00:00.000Z",
+  },
+  {
+    season: 1,
+    profile_id: "demo-p2",
+    dofus_name: "Flèche-Piquante",
+    dofus_class: "cra",
+    class_change_used: false,
+    joined_at: "2026-12-19T11:00:00.000Z",
+    updated_at: "2026-12-19T11:00:00.000Z",
+  },
+  {
+    season: 1,
+    profile_id: "demo-p3",
+    dofus_name: "Biscuit-Soin",
+    dofus_class: "eniripsa",
+    class_change_used: false,
+    joined_at: "2026-12-19T12:00:00.000Z",
+    updated_at: "2026-12-19T12:00:00.000Z",
+  },
+];
+
+export const DEMO_CLASS_CHANGE_REQUESTS: SeasonClassChangeRequest[] = [];
+
 export const DEMO_WEEKLY_RESULTS: WeeklyResultDraft[] = [
   {
     challenge_id: "demo-ch-prev",
     profile_id: "demo-p1",
     best_run_id: "demo-r6",
     rank: 1,
-    points: 28,
+    points: 620,
     broke_crown: true,
   },
   {
@@ -316,7 +363,7 @@ export const DEMO_WEEKLY_RESULTS: WeeklyResultDraft[] = [
     profile_id: "demo-p2",
     best_run_id: "demo-r7",
     rank: 2,
-    points: 18,
+    points: 540,
     broke_crown: false,
   },
   {
@@ -324,7 +371,7 @@ export const DEMO_WEEKLY_RESULTS: WeeklyResultDraft[] = [
     profile_id: "demo-p3",
     best_run_id: "demo-r8",
     rank: 3,
-    points: 15,
+    points: 490,
     broke_crown: false,
   },
 ];

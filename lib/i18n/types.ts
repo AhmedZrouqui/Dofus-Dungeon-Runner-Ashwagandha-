@@ -7,6 +7,7 @@ export interface Dictionary {
     arena: string;
     dungeons: string;
     leaderboard: string;
+    history: string;
     admin: string;
     signOut: string;
     signIn: string;
@@ -152,6 +153,7 @@ export interface Dictionary {
     pointsCol: string;
     winsCol: string;
     podiumsCol: string;
+    streakCol: string;
     crownsCol: string;
     uniqueCol: string;
     emptySeason: string;

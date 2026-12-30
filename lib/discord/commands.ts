@@ -1,12 +1,13 @@
 import {
-  analyzeDofusScreenshot,
+  analyzeThreeTabSubmission,
   isGeminiConfigured,
 } from "@/lib/ai/gemini-screenshot";
 import { getDofusClassName } from "@/lib/data/classes";
-import { DOFUS_CLASS_SLUGS, type DofusClassSlug, type Dungeon, type Profile, type Run, type WeeklyChallenge } from "@/lib/domain/types";
-import type { ScreenshotVerification } from "@/lib/domain/screenshot-analysis";
+import { validateThreeTabSubmission } from "@/lib/domain/discord-submit-validation";
+import { getSeasonCatchupStatus } from "@/lib/domain/seasons";
+import { type DofusClassSlug, type Dungeon, type Profile, type Run, type SeasonRegistration, type WeeklyChallenge } from "@/lib/domain/types";
 import { rankChallengeRuns } from "@/lib/domain/ranking";
-import { formatDuration, parseDuration } from "@/lib/domain/time-parser";
+import { formatDuration } from "@/lib/domain/time-parser";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { syncChallengeAnnouncement } from "./announcement-sync";
 import { buildDiscordAvatarUrl } from "./guild";
@@ -161,20 +162,58 @@ export async function handleJoinCommand(
   const profile = await upsertDiscordProfile(user, interaction.member?.nick);
   const supabase = createAdminSupabaseClient();
 
+  // Ensure season row & season registration exist without overwriting an existing locked character
+  await supabase
+    .from("seasons")
+    .upsert(
+      {
+        season: active.challenge.season,
+        title_fr: `Saison ${active.challenge.season}`,
+        title_en: `Season ${active.challenge.season}`,
+        status: "active",
+      },
+      { onConflict: "season", ignoreDuplicates: true },
+    )
+    .then(() => undefined, () => undefined);
+
+  const { data: existingSeasonReg } = await supabase
+    .from("season_registrations")
+    .select("dofus_name, dofus_class")
+    .eq("season", active.challenge.season)
+    .eq("profile_id", profile.id)
+    .maybeSingle();
+
+  const lockedName =
+    existingSeasonReg?.dofus_name || profile.dofus_name || profile.discord_nickname;
+  const lockedClass =
+    (existingSeasonReg?.dofus_class as DofusClassSlug | null) ?? profile.dofus_class;
+
+  if (!existingSeasonReg) {
+    await supabase
+      .from("season_registrations")
+      .insert({
+        season: active.challenge.season,
+        profile_id: profile.id,
+        dofus_name: lockedName,
+        dofus_class: lockedClass,
+      })
+      .then(() => undefined, () => undefined);
+  }
+
   await supabase.from("challenge_participants").upsert(
     {
       challenge_id: active.challenge.id,
       profile_id: profile.id,
-      dofus_name: profile.dofus_name ?? profile.discord_nickname,
-      dofus_class: profile.dofus_class,
+      dofus_name: lockedName,
+      dofus_class: lockedClass,
     },
     { onConflict: "challenge_id,profile_id" },
   );
 
-  const displayName = profile.dofus_name || profile.discord_nickname;
+  const displayName = lockedName;
   void syncChallengeAnnouncement(active.challenge.id, {
     name: displayName,
-    classNameFr: getDofusClassName(profile.dofus_class, "fr"),
+    classNameFr: getDofusClassName(lockedClass, "fr"),
   });
   return {
     type: 4,
@@ -288,161 +327,236 @@ export async function processDeferredSubmitCommand(
 
     const options = interaction.data?.options ?? [];
     const getOpt = (name: string) => options.find((o) => o.name === name)?.value;
+    const attachmentsMap = interaction.data?.resolved?.attachments ?? {};
 
-    const attachmentId = getOpt("screenshot");
-    const attachment =
-      typeof attachmentId === "string"
-        ? interaction.data?.resolved?.attachments?.[attachmentId]
-        : undefined;
+    const getAttachment = (name: string) => {
+      const id = getOpt(name);
+      return typeof id === "string" ? attachmentsMap[id] : undefined;
+    };
 
-    if (!attachment) {
-      await reply({ content: "❌ Capture d'écran manquante." });
-      return;
-    }
+    const attPersonnage = getAttachment("personnage");
+    const attResume = getAttachment("resume");
+    const attStatistiques = getAttachment("statistiques");
 
-    const rawTimeOpt = getOpt("time");
-    const rawTime = typeof rawTimeOpt === "string" ? rawTimeOpt.trim() : "";
-    let durationSeconds = rawTime ? parseDuration(rawTime) : null;
-    if (rawTime && durationSeconds === null) {
+    if (!attPersonnage || !attResume || !attStatistiques) {
       await reply({
-        content: "❌ Format de temps invalide. Exemple valide : `04:12` ou `1:05:30`.",
+        embeds: [
+          {
+            title: "📸 Les 3 captures sont obligatoires !",
+            description: [
+              "Pour soumettre ta run sur Discord, envoie bien les **3 onglets** de l'écran `Combat terminé` :",
+              "• `personnage` — onglet **Personnage** *(bannière Victoire, perso & classe)*",
+              "• `resume` — onglet **Résumé** *(Gagnants + Perdants / Boss)*",
+              "• `statistiques` — onglet **Statistiques** *(dégâts, soins, etc.)*",
+            ].join("\n"),
+            color: 0xf5b942,
+          },
+        ],
       });
-      return;
-    }
-
-    const rawTurnsOpt = getOpt("turns");
-    const hasTurnsOpt =
-      rawTurnsOpt !== undefined &&
-      rawTurnsOpt !== null &&
-      String(rawTurnsOpt).trim() !== "";
-    let turns = hasTurnsOpt ? Number(rawTurnsOpt) : null;
-    if (hasTurnsOpt && (turns === null || !Number.isInteger(turns) || turns < 1)) {
-      await reply({ content: "❌ Le nombre de tours doit être un entier ≥ 1." });
-      return;
-    }
-
-    const rawScore = getOpt("score");
-    const score =
-      rawScore !== undefined && rawScore !== null ? Number(rawScore) : null;
-    if (score !== null && (!Number.isInteger(score) || score < 0)) {
-      await reply({ content: "❌ Le score doit être un entier ≥ 0." });
       return;
     }
 
     const rawNote = getOpt("note");
     const note = typeof rawNote === "string" ? rawNote.slice(0, 200) : null;
 
-    const rawClass = getOpt("class");
-    const dofusClass =
-      typeof rawClass === "string" &&
-      (DOFUS_CLASS_SLUGS as readonly string[]).includes(rawClass)
-        ? (rawClass as DofusClassSlug)
-        : null;
+    const profile = await upsertDiscordProfile(user, interaction.member?.nick);
+    const supabase = createAdminSupabaseClient();
 
-    const preCheck = validateScreenshot(attachment.content_type, attachment.size);
-    if (!preCheck.ok) {
-      await reply({ content: `❌ ${preCheck.errorFr}` });
-      return;
-    }
+    // Check season subscription (1 locked character per season)
+    const { data: seasonRegRow } = await supabase
+      .from("season_registrations")
+      .select("*")
+      .eq("season", active.challenge.season)
+      .eq("profile_id", profile.id)
+      .maybeSingle();
 
-    const imgRes = await fetch(attachment.url, {
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!imgRes.ok) {
-      await reply({ content: "❌ Impossible de télécharger la capture Discord." });
-      return;
-    }
+    if (!seasonRegRow) {
+      const [seasonChRes, userRunsRes] = await Promise.all([
+        supabase
+          .from("weekly_challenges")
+          .select("*")
+          .eq("season", active.challenge.season),
+        supabase
+          .from("runs")
+          .select("id, profile_id, dungeon_id, challenge_id, duration_seconds, turns, score, created_at")
+          .eq("profile_id", profile.id),
+      ]);
+      const catchup = getSeasonCatchupStatus({
+        seasonChallenges: (seasonChRes.data as WeeklyChallenge[] | null) ?? [],
+        userRuns: (userRunsRes.data as Run[] | null) ?? [],
+      });
 
-    const imageBytes = new Uint8Array(await imgRes.arrayBuffer());
-
-    let aiAnalysis: ScreenshotVerification | null = null;
-    const needsAiExtraction = durationSeconds === null || turns === null;
-    if (needsAiExtraction) {
-      if (!isGeminiConfigured()) {
-        await reply({
-          content:
-            "❌ Précise les options `time` et `turns` (la détection IA n'est pas configurée).",
-        });
-        return;
-      }
-
-      try {
-        const aiResult = await analyzeDofusScreenshot({
-          imageBytes,
-          mimeType: preCheck.mimeType,
-          expectedDungeon: {
-            bossNameFr: active.dungeon.boss_name_fr,
-            bossNameEn: active.dungeon.boss_name_en,
-            dungeonNameFr: active.dungeon.name_fr,
-            dungeonNameEn: active.dungeon.name_en,
-          },
-        });
-        aiAnalysis = aiResult.analysis;
-        if (durationSeconds === null && aiAnalysis.durationSeconds !== null) {
-          durationSeconds = aiAnalysis.durationSeconds;
-        }
-        if (turns === null && aiAnalysis.turns !== null) {
-          turns = aiAnalysis.turns;
-        }
-      } catch (err) {
-        console.warn("Discord /submit AI extraction failed:", err);
-      }
-    }
-
-    if (durationSeconds === null || turns === null) {
       await reply({
-        content:
-          "❌ Impossible de lire le temps ou les tours depuis la capture. Relance `/submit` en précisant `time` (ex: `04:12`) et `turns`.",
+        embeds: [
+          {
+            title: `🔒 Inscription à la Saison ${active.challenge.season} requise !`,
+            description: !catchup.canSubscribe
+              ? [
+                  `Tu dois d'abord valider les donjons des semaines précédentes sur le site avant de t'inscrire à la **Saison ${active.challenge.season}** :`,
+                  ...catchup.missingWeeks.map(
+                    (w) => `• Semaine ${w.week_number} — **${w.title_fr}**`,
+                  ),
+                  "",
+                  `👉 [Ouvrir l'Arène pour te rattraper](${getAppUrl()})`,
+                ].join("\n")
+              : `Tu n'es pas encore inscrit à la **Saison ${active.challenge.season}** !\nInscris-toi d'abord pour verrouiller ton personnage & ta classe :\n\n👉 [S'inscrire à la Saison ${active.challenge.season}](${getAppUrl()}/?week=${active.challenge.id}&join=1)`,
+            color: 0xf5b942,
+          },
+        ],
       });
       return;
     }
 
-    const profile = await upsertDiscordProfile(user, interaction.member?.nick);
+    const registration = seasonRegRow as SeasonRegistration;
+
+    if (!isGeminiConfigured()) {
+      await reply({
+        embeds: [
+          {
+            title: "⚙️ Vérification IA non configurée",
+            description:
+              "La clé `GEMINI_API_KEY` n'est pas encore configurée sur le serveur. Utilise le site web en attendant !",
+            color: 0xff5c5c,
+          },
+        ],
+      });
+      return;
+    }
+
+    // Validate MIME & size for all 3 screenshots
+    const checkPerso = validateScreenshot(attPersonnage.content_type, attPersonnage.size);
+    const checkResume = validateScreenshot(attResume.content_type, attResume.size);
+    const checkStats = validateScreenshot(attStatistiques.content_type, attStatistiques.size);
+    const firstErr = !checkPerso.ok
+      ? `Onglet **Personnage** : ${checkPerso.errorFr}`
+      : !checkResume.ok
+        ? `Onglet **Résumé** : ${checkResume.errorFr}`
+        : !checkStats.ok
+          ? `Onglet **Statistiques** : ${checkStats.errorFr}`
+          : null;
+
+    if (firstErr || !checkPerso.ok || !checkResume.ok || !checkStats.ok) {
+      await reply({
+        embeds: [
+          {
+            title: "❌ Format de capture invalide",
+            description: firstErr ?? "Utilise des images PNG, JPG ou WebP (8 Mo max).",
+            color: 0xff5c5c,
+          },
+        ],
+      });
+      return;
+    }
+
+    // Download all 3 screenshots in parallel
+    const [resPerso, resResume, resStats] = await Promise.all([
+      fetch(attPersonnage.url, { signal: AbortSignal.timeout(12000) }),
+      fetch(attResume.url, { signal: AbortSignal.timeout(12000) }),
+      fetch(attStatistiques.url, { signal: AbortSignal.timeout(12000) }),
+    ]);
+
+    if (!resPerso.ok || !resResume.ok || !resStats.ok) {
+      await reply({
+        embeds: [
+          {
+            title: "❌ Téléchargement impossible",
+            description:
+              "Impossible de récupérer tes 3 captures depuis Discord. Réessaie dans un instant !",
+            color: 0xff5c5c,
+          },
+        ],
+      });
+      return;
+    }
+
+    const [bytesPerso, bytesResume, bytesStats] = await Promise.all([
+      resPerso.arrayBuffer().then((b) => new Uint8Array(b)),
+      resResume.arrayBuffer().then((b) => new Uint8Array(b)),
+      resStats.arrayBuffer().then((b) => new Uint8Array(b)),
+    ]);
+
+    // Analyze all 3 tabs in one Gemini Vision call
+    const aiResult = await analyzeThreeTabSubmission({
+      personnage: { bytes: bytesPerso, mimeType: checkPerso.mimeType },
+      resume: { bytes: bytesResume, mimeType: checkResume.mimeType },
+      statistiques: { bytes: bytesStats, mimeType: checkStats.mimeType },
+    });
+
+    const validation = validateThreeTabSubmission({
+      raw: aiResult.raw,
+      expectedDungeon: {
+        bossNameFr: active.dungeon.boss_name_fr,
+        bossNameEn: active.dungeon.boss_name_en,
+        dungeonNameFr: active.dungeon.name_fr,
+        dungeonNameEn: active.dungeon.name_en,
+      },
+      season: active.challenge.season,
+      registeredName: registration.dofus_name,
+      registeredClass: registration.dofus_class,
+    });
+
+    if (!validation.ok) {
+      await reply({
+        embeds: [
+          {
+            title: "🚫 Impossible de valider ta run !",
+            description: [
+              `Désolé **${registration.dofus_name}**, nos vérifications IA ont bloqué cette soumission :`,
+              "",
+              ...validation.reasonsFr.map((r) => `• ${r}`),
+              "",
+              `👉 *Corrige tes captures et relance \`/submit\`, ou demande ton unique changement de classe de la saison sur [l'Arène](${getAppUrl()}).*`,
+            ].join("\n"),
+            color: 0xff5c5c,
+            thumbnail: active.dungeon.boss_image_url
+              ? { url: active.dungeon.boss_image_url }
+              : undefined,
+            footer: {
+              text: `Saison ${active.challenge.season} • Semaine ${active.challenge.week_number} • Boss attendu : ${active.dungeon.boss_name_fr}`,
+            },
+          },
+        ],
+      });
+      return;
+    }
 
     const result = await recordRunAndEvaluate({
       profile,
       dungeon: active.dungeon,
       challenge: active.challenge,
-      durationSeconds,
-      turns,
-      score,
-      dofusClass,
+      durationSeconds: validation.durationSeconds,
+      turns: validation.turns,
+      score: null,
+      dofusClass:
+        registration.dofus_class ??
+        validation.detectedClass ??
+        profile.dofus_class,
       note,
       source: "discord",
-      imageBytes,
-      imageMimeType: preCheck.mimeType,
+      imageBytes: bytesResume,
+      imageMimeType: checkResume.mimeType,
+      awaitWebhooks: true,
     });
 
-    const displayName = profile.dofus_name || profile.discord_nickname;
-    const extras: string[] = [];
-    if (aiAnalysis) {
-      if (aiAnalysis.status === "verified") {
-        extras.push("✅ **Vérifié IA** (Solo • Boss confirmé)");
-      } else {
-        const flags: string[] = [];
-        if (aiAnalysis.warnings.includes("not_fight_screen")) flags.push("écran non reconnu");
-        if (aiAnalysis.warnings.includes("not_solo")) flags.push("combat non-solo");
-        if (aiAnalysis.warnings.includes("no_winner")) flags.push("aucun gagnant");
-        if (aiAnalysis.warnings.includes("wrong_boss")) flags.push("boss non confirmé");
-        if (flags.length > 0) {
-          extras.push(`⚠️ **Contrôle IA** : ${flags.join(" • ")}`);
-        }
-      }
-    }
+    const displayName = registration.dofus_name || profile.discord_nickname;
+    const extras: string[] = [
+      "🛡️ **Vérifié IA** : 3 onglets • Solo • Boss confirmé • Perso conforme",
+    ];
     if (result.dethroned) extras.push("👑 **Couronne volée ! Tu passes #1 !**");
     if (result.brokeCrown) extras.push("🏆 **Nouveau record absolu sur ce donjon !**");
 
     await reply({
       embeds: [
         {
-          title: `✅ GG ${displayName} ! Run enregistrée`,
+          title: `✅ GG ${displayName} ! Run validée & enregistrée !`,
           description: [
             `**${active.dungeon.name_fr}** — \`${formatDuration(result.run.duration_seconds)}\` • **${result.run.turns}T**${result.run.score !== null ? ` • **${result.run.score} pts**` : ""}`,
             result.run.note ? `> ${result.run.note}` : null,
             ...extras,
-            `👉 [Voir sur l'arène](${getAppUrl()})`,
+            "",
+            `👉 [Voir le classement en direct](${getAppUrl()}/?week=${active.challenge.id})`,
           ]
-            .filter(Boolean)
+            .filter((x) => x !== null)
             .join("\n"),
           color: result.dethroned ? 0xf5b942 : 0x2ed573,
           thumbnail: active.dungeon.boss_image_url

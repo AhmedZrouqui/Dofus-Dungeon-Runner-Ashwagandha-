@@ -1,4 +1,9 @@
-import { compareRuns, findDungeonCrown, rankChallengeRuns } from "./ranking";
+import {
+  compareRuns,
+  findDungeonCrown,
+  getEffectiveScore,
+  rankChallengeRuns,
+} from "./ranking";
 import type { RankableRun, RankingMode, WeeklyResultDraft } from "./types";
 
 const RANK_POINTS: Record<number, number> = {
@@ -30,18 +35,22 @@ export function computeWeeklyResults(
   if (ranked.length === 0) return [];
 
   const priorCrown = findDungeonCrown(priorDungeonRuns);
+  const fastestChallengeRun = findDungeonCrown(challengeRuns);
 
   return ranked.map((entry) => {
-    const brokeCrown =
-      priorCrown === null || compareRuns(entry.bestRun, priorCrown, "time") < 0;
-    const basePoints = pointsForRank(entry.rank);
+    const brokeCrown = Boolean(
+      fastestChallengeRun &&
+        entry.bestRun.id === fastestChallengeRun.id &&
+        (priorCrown === null ||
+          compareRuns(entry.bestRun, priorCrown, "time") < 0),
+    );
 
     return {
       challenge_id: challengeId,
       profile_id: entry.profileId,
       best_run_id: entry.bestRun.id,
       rank: entry.rank,
-      points: basePoints + (brokeCrown ? CROWN_BONUS_POINTS : 0),
+      points: getEffectiveScore(entry.bestRun),
       broke_crown: brokeCrown,
     };
   });

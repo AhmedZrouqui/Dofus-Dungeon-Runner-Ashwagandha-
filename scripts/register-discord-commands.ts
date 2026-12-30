@@ -1,5 +1,4 @@
 import "dotenv/config";
-import { DOFUS_CLASSES } from "../lib/data/classes";
 
 async function main() {
   const appId = process.env.DISCORD_APP_ID?.trim();
@@ -16,7 +15,7 @@ async function main() {
   const commands = [
     {
       name: "join",
-      description: "Rejoins le défi de donjon Dofus 3 de la semaine !",
+      description: "Rejoins la saison et le défi de donjon Dofus 3 !",
     },
     {
       name: "leaderboard",
@@ -24,43 +23,36 @@ async function main() {
     },
     {
       name: "submit",
-      description: "Envoie ta run et ta capture pour le défi actif !",
+      description:
+        "Envoie tes 3 captures (Personnage, Résumé, Statistiques) pour validation IA !",
       options: [
         {
-          name: "screenshot",
-          description: "Capture d'écran de fin de combat (PNG/JPG/WebP, max 8 Mo)",
+          name: "personnage",
+          description:
+            "Capture onglet « Personnage » (Victoire, perso & classe)",
           type: 11, // ATTACHMENT
           required: true,
         },
         {
-          name: "time",
-          description: "Temps du combat ex: 04:12 (optionnel si détection IA activée)",
-          type: 3, // STRING
-          required: false,
+          name: "resume",
+          description:
+            "Capture onglet « Résumé » (Gagnants + Perdants / Boss)",
+          type: 11, // ATTACHMENT
+          required: true,
         },
         {
-          name: "turns",
-          description: "Nombre de tours (optionnel si détection IA activée)",
-          type: 4, // INTEGER
-          required: false,
-          min_value: 1,
+          name: "statistiques",
+          description:
+            "Capture onglet « Statistiques » (Dégâts, soins, etc.)",
+          type: 11, // ATTACHMENT
+          required: true,
         },
         {
           name: "note",
-          description: "Petite note / excuse (200 caractères max)",
+          description: "Petite note / excuse (optionnel, 200 caractères max)",
           type: 3, // STRING
           required: false,
           max_length: 200,
-        },
-        {
-          name: "class",
-          description: "Classe jouée sur cette run (si différente de ton perso)",
-          type: 3, // STRING
-          required: false,
-          choices: DOFUS_CLASSES.map((c) => ({
-            name: c.nameFr,
-            value: c.slug,
-          })),
         },
       ],
     },

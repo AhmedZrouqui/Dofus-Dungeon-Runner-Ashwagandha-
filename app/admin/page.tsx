@@ -33,6 +33,8 @@ async function AdminContent() {
       locale={locale}
       isDemoMode={data.isDemoMode}
       defaultImportChannelId={process.env.DISCORD_SUBMISSIONS_CHANNEL_ID?.trim() ?? ""}
+      currentSeason={data.currentSeason}
+      pendingClassChangeRequests={data.pendingClassChangeRequests}
     />
   );
 }

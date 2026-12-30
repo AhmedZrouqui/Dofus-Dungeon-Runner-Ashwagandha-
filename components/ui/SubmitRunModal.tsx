@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
+  Lock,
   RotateCcw,
   Sparkles,
   Upload,
@@ -17,6 +18,7 @@ import {
   formatBytesCompact,
 } from "@/lib/client/compress-image";
 import { DOFUS_CLASSES } from "@/lib/data/classes";
+import { ClassChip } from "@/components/ui/ClassChip";
 import type { ScreenshotVerification } from "@/lib/domain/screenshot-analysis";
 import { calculateRunScore, getScoreTier } from "@/lib/domain/score";
 import { parseDuration } from "@/lib/domain/time-parser";
@@ -34,6 +36,10 @@ interface SubmitRunModalProps {
   dungeon: Dungeon;
   challenge: WeeklyChallenge | null;
   defaultClass: DofusClassSlug | null;
+  lockedSeasonCharacter?: {
+    dofus_name: string;
+    dofus_class: DofusClassSlug | null;
+  } | null;
   locale: Locale;
 }
 
@@ -46,6 +52,7 @@ export function SubmitRunModal({
   dungeon,
   challenge,
   defaultClass,
+  lockedSeasonCharacter = null,
   locale,
 }: SubmitRunModalProps) {
   const router = useRouter();
@@ -70,8 +77,11 @@ export function SubmitRunModal({
 
   const [time, setTime] = useState("");
   const [turns, setTurns] = useState("");
+  const isClassLocked = Boolean(
+    challenge && lockedSeasonCharacter?.dofus_class,
+  );
   const [dofusClass, setDofusClass] = useState<DofusClassSlug>(
-    defaultClass ?? "iop",
+    lockedSeasonCharacter?.dofus_class ?? defaultClass ?? "iop",
   );
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -198,7 +208,12 @@ export function SubmitRunModal({
     formData.append("turns", turns.trim());
     formData.append("dungeon_id", String(dungeon.id));
     if (challenge) formData.append("challenge_id", challenge.id);
-    formData.append("dofus_class", dofusClass);
+    formData.append(
+      "dofus_class",
+      isClassLocked && lockedSeasonCharacter?.dofus_class
+        ? lockedSeasonCharacter.dofus_class
+        : dofusClass,
+    );
     if (note.trim()) formData.append("note", note.trim());
 
     setSubmitting(true);
@@ -559,17 +574,35 @@ export function SubmitRunModal({
             <label className="mb-1 block text-xs font-bold text-[#e5dcf7]">
               {dict.submitModal.classLabel}
             </label>
-            <select
-              value={dofusClass}
-              onChange={(e) => setDofusClass(e.target.value as DofusClassSlug)}
-              className="w-full rounded-xl border-2 border-[#3a3357] bg-[#141120] px-3 py-2 text-sm font-bold text-white outline-none focus:border-[#f5b942]"
-            >
-              {DOFUS_CLASSES.map((c) => (
-                <option key={c.slug} value={c.slug}>
-                  {locale === "fr" ? c.nameFr : c.nameEn}
-                </option>
-              ))}
-            </select>
+            {isClassLocked && lockedSeasonCharacter ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-[#f5b942]/40 bg-[#141120] px-3 py-2 text-xs font-bold text-[#e5dcf7]">
+                <span className="inline-flex items-center gap-2">
+                  <Lock className="h-3.5 w-3.5 text-[#f5b942]" />
+                  <span>{lockedSeasonCharacter.dofus_name}</span>
+                  <ClassChip
+                    classSlug={lockedSeasonCharacter.dofus_class}
+                    locale={locale}
+                  />
+                </span>
+                <span className="text-[11px] font-semibold text-[#9f95ba]">
+                  {locale === "fr"
+                    ? "Verrouillé pour la saison"
+                    : "Locked for this season"}
+                </span>
+              </div>
+            ) : (
+              <select
+                value={dofusClass}
+                onChange={(e) => setDofusClass(e.target.value as DofusClassSlug)}
+                className="w-full rounded-xl border-2 border-[#3a3357] bg-[#141120] px-3 py-2 text-sm font-bold text-white outline-none focus:border-[#f5b942]"
+              >
+                {DOFUS_CLASSES.map((c) => (
+                  <option key={c.slug} value={c.slug}>
+                    {locale === "fr" ? c.nameFr : c.nameEn}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div>

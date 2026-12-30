@@ -682,23 +682,60 @@ export async function commitImportedRuns(params: {
         item.dofusName.trim() || profile.dofus_name || profile.discord_nickname;
       const fallbackClass = item.dofusClass ?? profile.dofus_class;
 
+      // Ensure player is registered in season_registrations without overwriting an existing locked character
+      await supabase
+        .from("seasons")
+        .upsert(
+          {
+            season: params.challenge.season,
+            title_fr: `Saison ${params.challenge.season}`,
+            title_en: `Season ${params.challenge.season}`,
+            status: "active",
+          },
+          { onConflict: "season", ignoreDuplicates: true },
+        )
+        .then(() => undefined, () => undefined);
+
+      const { data: existingSeasonReg } = await supabase
+        .from("season_registrations")
+        .select("dofus_name, dofus_class")
+        .eq("season", params.challenge.season)
+        .eq("profile_id", profile.id)
+        .maybeSingle();
+
+      const effectiveSeasonName = existingSeasonReg?.dofus_name || fallbackName;
+      const effectiveSeasonClass =
+        (existingSeasonReg?.dofus_class as DofusClassSlug | null) ?? fallbackClass;
+
+      if (!existingSeasonReg) {
+        await supabase
+          .from("season_registrations")
+          .insert({
+            season: params.challenge.season,
+            profile_id: profile.id,
+            dofus_name: effectiveSeasonName,
+            dofus_class: effectiveSeasonClass,
+          })
+          .then(() => undefined, () => undefined);
+      }
+
       if (!existingParticipant) {
         await supabase.from("challenge_participants").insert({
           challenge_id: params.challenge.id,
           profile_id: profile.id,
-          dofus_name: fallbackName,
-          dofus_class: fallbackClass,
+          dofus_name: effectiveSeasonName,
+          dofus_class: effectiveSeasonClass,
         });
       } else {
         const participantUpdates: {
           dofus_name?: string;
           dofus_class?: DofusClassSlug | null;
         } = {};
-        if (!existingParticipant.dofus_name && fallbackName) {
-          participantUpdates.dofus_name = fallbackName;
+        if (!existingParticipant.dofus_name && effectiveSeasonName) {
+          participantUpdates.dofus_name = effectiveSeasonName;
         }
-        if (!existingParticipant.dofus_class && fallbackClass) {
-          participantUpdates.dofus_class = fallbackClass;
+        if (!existingParticipant.dofus_class && effectiveSeasonClass) {
+          participantUpdates.dofus_class = effectiveSeasonClass;
         }
         if (Object.keys(participantUpdates).length > 0) {
           await supabase
@@ -731,7 +768,7 @@ export async function commitImportedRuns(params: {
         durationSeconds: item.durationSeconds,
         turns: item.turns,
         score: null,
-        dofusClass: item.dofusClass ?? profile.dofus_class,
+        dofusClass: effectiveSeasonClass,
         note: null,
         source: "discord",
         imageBytes,
